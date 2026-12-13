@@ -1,48 +1,52 @@
-import { getUnknownError, Result } from "../result";
+import { ErrorResult, getErrorDetail, getUnknownError, Result } from "../result";
 import { MAX_RTT_FOR_QUERY_IN_SECONDS } from "../utils";
 import { DropboxConnection } from "./types";
 
 /**
  * The connection's access token, refreshed first if it has expired. A refresh that Dropbox refuses
- * because the grant is gone is INVALID_AUTH; anything else that goes wrong with it - the network, or
- * an answer without a token in it - is reported with whatever Dropbox said, rather than leaving the
- * connection holding an access token of `undefined`.
+ * because the grant is gone is INVALID_AUTH, and any other answer without a token in it is reported with
+ * whatever Dropbox said, rather than leaving the connection holding an access token of `undefined`.
  */
 const getDropboxAuthorization = (connection: DropboxConnection): Result<string> =>
     new Result(async (resolve) => {
-        // An expiry that isn't a date at all - a connection deserialised from something odd - is refreshed too
-        if (!(connection.expiry.valueOf() > Date.now())) {
-            const response = await fetchWithTimeout(
-                `https://api.dropboxapi.com/oauth2/token?grant_type=refresh_token&client_id=${connection.clientId}&refresh_token=${connection.refreshToken}`,
-                {
-                    headers: { "Content-Type": "application/json" },
-                    method: "POST",
-                }
-            );
-            const access = await readJSON(response);
+        try {
+            // An expiry that isn't a date at all - a connection deserialised from something odd - is refreshed too
+            if (!(connection.expiry.valueOf() > Date.now())) {
+                const response = await fetchWithTimeout(
+                    `https://api.dropboxapi.com/oauth2/token?grant_type=refresh_token&client_id=${connection.clientId}&refresh_token=${connection.refreshToken}`,
+                    {
+                        headers: { "Content-Type": "application/json" },
+                        method: "POST",
+                    }
+                );
+                const access = await readJSON(response);
 
-            if (
-                access["error"] === "invalid_grant" ||
-                (access["error_summary"] ?? "").startsWith("invalid_access_token")
-            )
-                return resolve({ type: "error", error: "INVALID_AUTH", detail: getDropboxErrorDetail(access) });
+                if (
+                    access["error"] === "invalid_grant" ||
+                    (access["error_summary"] ?? "").startsWith("invalid_access_token")
+                )
+                    return resolve({ type: "error", error: "INVALID_AUTH", detail: getDropboxErrorDetail(access) });
 
-            if (typeof access.access_token !== "string" || typeof access.expires_in !== "number")
-                return resolve({
-                    type: "error",
-                    error: "UNKNOWN",
-                    detail: getDropboxErrorDetail(access) ?? `Dropbox did not refresh the token (${response.status})`,
-                });
+                if (typeof access.access_token !== "string" || typeof access.expires_in !== "number")
+                    return resolve({
+                        type: "error",
+                        error: "UNKNOWN",
+                        detail:
+                            getDropboxErrorDetail(access) ?? `Dropbox did not refresh the token (${response.status})`,
+                    });
 
-            // Update auth object
-            connection.accessToken = access.access_token;
+                // Update auth object
+                connection.accessToken = access.access_token;
 
-            const expiry = new Date();
-            expiry.setSeconds(expiry.getSeconds() + access.expires_in - MAX_RTT_FOR_QUERY_IN_SECONDS);
-            connection.expiry = expiry;
+                const expiry = new Date();
+                expiry.setSeconds(expiry.getSeconds() + access.expires_in - MAX_RTT_FOR_QUERY_IN_SECONDS);
+                connection.expiry = expiry;
+            }
+
+            resolve({ type: "value", value: `Bearer ${connection.accessToken}` });
+        } catch (thrown) {
+            resolve(getRequestError(thrown));
         }
-
-        resolve({ type: "value", value: `Bearer ${connection.accessToken}` });
     });
 
 const TIMEOUT_IN_SECONDS = 30;
@@ -72,11 +76,34 @@ export const fetchWithTimeout = async (input: RequestInfo | URL, init?: RequestI
     }
 };
 
+const isInvalidJSON = (thrown: unknown) => thrown instanceof Error && thrown.name === "SyntaxError";
+
+/**
+ * A request, or reading its response, only throws when the connection fails or times out, which can
+ * happen while the browser says it is online. The exception is a body that arrived but isn't JSON.
+ */
+export const getRequestError = (thrown: unknown): ErrorResult =>
+    isInvalidJSON(thrown)
+        ? getUnknownError(thrown)
+        : { type: "error", error: "OFFLINE", detail: getErrorDetail(thrown) };
+
+/** Reads a response's body, which the connection can still fail during */
+export const readBody = <T>(read: () => Promise<T>): Result<T> =>
+    new Result((resolve) =>
+        read().then(
+            (value) => resolve({ type: "value", value }),
+            (thrown) => resolve(getRequestError(thrown))
+        )
+    );
+
 /** A response's JSON, or an empty object for a body that isn't JSON - an error page from a proxy, say */
-const readJSON = (response: Response): Promise<Record<string, any>> =>
+export const readJSON = (response: Response): Promise<Record<string, any>> =>
     response.json().then(
         (json) => (json !== null && typeof json === "object" ? json : {}),
-        () => ({})
+        (thrown) => {
+            if (isInvalidJSON(thrown)) return {};
+            throw thrown;
+        }
     );
 
 /**
@@ -129,8 +156,7 @@ export const runDropboxQuery = (
 
             return resolve({ type: "value", value: result });
         } catch (thrown) {
-            // Usually the network, which fetch reports by throwing rather than by a status
-            return resolve(getUnknownError(thrown));
+            return resolve(getRequestError(thrown));
         }
     });
 
@@ -140,7 +166,7 @@ export const runDropboxQueryForJSON = <T>(
     init?: RequestInit
 ): Result<T> =>
     runDropboxQuery(connection, input, init)
-        .pmap((response) => response.json())
+        .flatmap((response) => readBody<any>(() => response.json()))
         .flatmap((json) => {
             const error = json["error"] as string | undefined;
             const summary = json["error_summary"] as string | undefined;

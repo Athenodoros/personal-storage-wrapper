@@ -1,6 +1,6 @@
 import { Result } from "../result";
 import { constructURLWithQueryParams, getFromPopup, loadFromSessionStorage, saveToSessionStorage } from "../utils";
-import { fetchWithTimeout, getDropboxErrorDetail, runDropboxQueryForJSON } from "./requests";
+import { fetchWithTimeout, getDropboxErrorDetail, getRequestError, readJSON, runDropboxQueryForJSON } from "./requests";
 import { DropboxConnection, DropboxUserDetails } from "./types";
 
 // The dropbox API uses an alternate base64 encoding to stop URL encoding issues
@@ -62,36 +62,39 @@ const getConnectionForAuthCode = (
     code: string
 ): Result<DropboxConnection> =>
     new Result(async (resolve) => {
-        const expiry = new Date();
-        const response = await fetchWithTimeout(
-            constructURLWithQueryParams("https://api.dropboxapi.com/oauth2/token", {
-                grant_type: "authorization_code",
-                client_id: clientId,
-                redirect_uri: redirectURI,
-                code_verifier: verifier,
-                code,
-            }),
-            { method: "POST" }
-        );
-        const access = await response.json().catch(() => ({}));
+        try {
+            const expiry = new Date();
+            const response = await fetchWithTimeout(
+                constructURLWithQueryParams("https://api.dropboxapi.com/oauth2/token", {
+                    grant_type: "authorization_code",
+                    client_id: clientId,
+                    redirect_uri: redirectURI,
+                    code_verifier: verifier,
+                    code,
+                }),
+                { method: "POST" }
+            );
+            const access = await readJSON(response);
 
-        if (
-            typeof access?.access_token !== "string" ||
-            typeof access?.refresh_token !== "string" ||
-            typeof access?.expires_in !== "number"
-        )
-            return resolve({
-                type: "error",
-                error: access?.error === "invalid_grant" ? "INVALID_AUTH" : "UNKNOWN",
-                detail:
-                    getDropboxErrorDetail(access ?? {}) ?? `Dropbox did not sign in the account (${response.status})`,
+            if (
+                typeof access.access_token !== "string" ||
+                typeof access.refresh_token !== "string" ||
+                typeof access.expires_in !== "number"
+            )
+                return resolve({
+                    type: "error",
+                    error: access.error === "invalid_grant" ? "INVALID_AUTH" : "UNKNOWN",
+                    detail: getDropboxErrorDetail(access) ?? `Dropbox did not sign in the account (${response.status})`,
+                });
+
+            expiry.setSeconds(expiry.getSeconds() + access.expires_in);
+            resolve({
+                type: "value",
+                value: { clientId, refreshToken: access.refresh_token, accessToken: access.access_token, expiry },
             });
-
-        expiry.setSeconds(expiry.getSeconds() + access.expires_in);
-        resolve({
-            type: "value",
-            value: { clientId, refreshToken: access.refresh_token, accessToken: access.access_token, expiry },
-        });
+        } catch (thrown) {
+            resolve(getRequestError(thrown));
+        }
     });
 
 export const redirectForAuth = async (clientId: string, redirectURI?: string): Promise<void> => {

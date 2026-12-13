@@ -2,8 +2,8 @@
  * @vitest-environment jsdom
  */
 
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { runDropboxQuery } from "./requests";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { runDropboxQuery, runDropboxQueryForJSON } from "./requests";
 import { DropboxConnection } from "./types";
 
 const getConnection = (): DropboxConnection => ({
@@ -132,7 +132,7 @@ test("Reports a refresh that fails on the way, rather than never returning", asy
         runDropboxQuery(getConnection(), "https://api.dropboxapi.com/2/files/get_metadata")
     );
 
-    expect(result).toEqual({ type: "error", error: "UNKNOWN", detail: "Failed to fetch" });
+    expect(result).toEqual({ type: "error", error: "OFFLINE", detail: "Failed to fetch" });
 });
 
 test("Reports a refresh that comes back without a token, and doesn't send `undefined` as one", async () => {
@@ -174,10 +174,38 @@ test.each([
         await vi.advanceTimersByTimeAsync(1);
         expect(settled).toHaveBeenCalledWith({
             type: "error",
-            error: "UNKNOWN",
+            error: "OFFLINE",
             detail: `Dropbox did not answer within ${seconds} seconds`,
         });
     } finally {
         vi.useRealTimers();
     }
+});
+
+describe("A connection that fails while the browser says it is online", () => {
+    const METADATA_URL = "https://api.dropboxapi.com/2/files/get_metadata";
+    const getFreshConnection = () => ({ ...getConnection(), expiry: new Date(Date.now() + 3600 * 1000) });
+    const stubResponse = (respond: () => Promise<Partial<Response>>) =>
+        (globalThis.fetch = respond as unknown as typeof fetch);
+
+    test("is reported as offline when the request never gets through", async () => {
+        stubResponse(() => Promise.reject(new TypeError("Failed to fetch")));
+
+        const result = await runDropboxQuery(getFreshConnection(), METADATA_URL);
+        expect(result).toEqual({ type: "error", error: "OFFLINE", detail: "Failed to fetch" });
+    });
+
+    test("is reported as offline when it drops while the response is read", async () => {
+        stubResponse(async () => ({ status: 200, json: () => Promise.reject(new TypeError("network error")) }));
+
+        const result = await runDropboxQueryForJSON(getFreshConnection(), METADATA_URL);
+        expect(result).toEqual({ type: "error", error: "OFFLINE", detail: "network error" });
+    });
+
+    test("isn't mistaken for a response that arrived but isn't JSON, such as an error page", async () => {
+        stubResponse(async () => ({ status: 502, json: () => Promise.reject(new SyntaxError("Unexpected token <")) }));
+
+        const result = await runDropboxQueryForJSON(getFreshConnection(), METADATA_URL);
+        expect(result).toEqual({ type: "error", error: "UNKNOWN", detail: "Unexpected token <" });
+    });
 });

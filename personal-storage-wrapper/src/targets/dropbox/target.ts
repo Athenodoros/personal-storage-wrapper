@@ -2,7 +2,7 @@ import { deepEquals } from "../../utilities/data";
 import { Result } from "../result";
 import { Deserialiser, Target, TargetValue } from "../types";
 import { catchRedirectForAuth, getUserMetadata, redirectForAuth, runAuthInPopup } from "./auth";
-import { runDropboxQuery, runDropboxQueryForJSON } from "./requests";
+import { readBody, runDropboxQuery, runDropboxQueryForJSON } from "./requests";
 import { getRevisionTime } from "./revisions";
 import { DropboxConnection, DropboxTargetSerialisationConfig, DropboxTargetType, DropboxUserDetails } from "./types";
 
@@ -101,7 +101,7 @@ export class DropboxTarget implements Target<DropboxTargetType, DropboxTargetSer
                 method: "POST",
                 headers: { "Dropbox-API-Arg": JSON.stringify({ path: "rev:" + write.rev }) },
             })
-                .pmap((response) => response.arrayBuffer())
+                .flatmap((response) => readBody(() => response.arrayBuffer()))
                 .map((buffer) => ({ timestamp: write.timestamp, buffer } as TargetValue));
         });
 

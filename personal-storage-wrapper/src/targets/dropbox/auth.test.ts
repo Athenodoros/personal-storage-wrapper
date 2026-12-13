@@ -90,7 +90,7 @@ test("Reports an exchange that fails on the way, rather than never returning", a
         runAuthInPopup(CLIENT_ID),
         new Promise((resolve) => setTimeout(() => resolve("NEVER RETURNED"), 1000)),
     ]);
-    expect(result).toEqual({ type: "error", error: "UNKNOWN", detail: "Failed to fetch" });
+    expect(result).toEqual({ type: "error", error: "OFFLINE", detail: "Failed to fetch" });
 });
 
 const TOKENS = { access_token: "test-access-token", refresh_token: "test-refresh-token", expires_in: 14400 };

@@ -62,7 +62,8 @@ const waitForReturn = <T>(context: Window, callback: (context: Window) => T | nu
                 try {
                     if (context.closed) {
                         resolve(null);
-                    } else if (isBackOnThisOrigin(context)) {
+                    } else if (context.location.origin === window.location.origin) {
+                        // A popup still on its blank page reports an origin of "null", so this is only once it is back
                         resolve(callback(context));
                         context.close();
                     } else {
@@ -75,7 +76,3 @@ const waitForReturn = <T>(context: Window, callback: (context: Window) => T | nu
 
         setPoll();
     });
-
-// The blank page a popup opens on can share this page's origin until the popup has left it
-const isBackOnThisOrigin = (context: Window) =>
-    context.location.href !== "about:blank" && context.location.origin === window.location.origin;

@@ -96,14 +96,14 @@ test("Reports an exchange that fails on the way, rather than never returning", a
 const TOKENS = { access_token: "test-access-token", refresh_token: "test-refresh-token", expires_in: 14400 };
 
 /**
- * A popup that opens blank, on this page's origin as some browsers have it, and comes back to the given
- * URL with an authorisation code on it a little after it is sent to Dropbox
+ * A popup that opens blank, and comes back to the given URL with an authorisation code on it a little
+ * after it is sent to Dropbox
  */
 const stubPopupLandingOn = (
     url: string,
     exchange: { status: number; body: unknown } = { status: 200, body: TOKENS }
 ) => {
-    const blank = { origin: window.location.origin, href: "about:blank", search: "" };
+    const blank = { origin: "null", href: "about:blank", search: "" };
     const landing = { origin: window.location.origin, href: url + "?code=" + CODE, search: "?code=" + CODE };
     let landed = false;
 

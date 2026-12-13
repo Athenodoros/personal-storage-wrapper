@@ -332,6 +332,41 @@ test("Successfully polls on schedule and writes to remotes", async () => {
     expect(manager.getValue()).toEqual("UPDATE");
 });
 
+test("Keeps polling on schedule, however the manager started", async () => {
+    const sync = await getTestSync({ value: "A" });
+    const loaded = await getTestManager([sync], { pollPeriodInSeconds: DELAY / 1000 });
+    const empty = await getTestSync<string>();
+    const created = await getTestManager([empty], { pollPeriodInSeconds: DELAY / 1000 });
+    await vi.waitFor(async () => expect(await value(empty)).toEqual(DEFAULT_VALUE));
+
+    for (const update of ["FIRST", "SECOND", "THIRD"]) {
+        await settle(writeToAndUpdateSync(() => noop, { ...sync }, update));
+        await settle(writeToAndUpdateSync(() => noop, { ...empty }, update));
+        await vi.advanceTimersByTimeAsync(DELAY);
+        await vi.waitFor(() => expect([loaded.getValue(), created.getValue()]).toEqual([update, update]));
+    }
+});
+
+test("Asks about a change made elsewhere that arrives while the application makes its own", async () => {
+    const sync = await getTestSync({ value: "A" });
+    const resolveConflictingSyncsUpdate = vi.fn(async (value: string) => value);
+    const manager = await getTestManager([sync], { resolveConflictingSyncsUpdate });
+    await vi.advanceTimersByTimeAsync(DELAY);
+
+    await settle(writeToAndUpdateSync(() => noop, { ...sync }, "REMOTE"));
+    sync.target.delay = DELAY;
+    const polling = manager.poll();
+    await vi.advanceTimersByTimeAsync(DELAY * 1.5); // It has found the change, and is reading it
+    manager.setValue("EDITED");
+    await settle(polling);
+
+    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith("EDITED", expect.anything(), [
+        { sync: expect.anything(), value: expect.objectContaining({ value: "REMOTE" }) },
+    ]);
+    expect(manager.getValue()).toBe("EDITED");
+    expect(await value(sync)).toBe("EDITED");
+});
+
 test("Writes again to a sync that missed a write, if nothing else has written to it", async () => {
     const syncA = await getTestSync({ value: "A" });
     const syncB = await getTestSync({ value: "A" });

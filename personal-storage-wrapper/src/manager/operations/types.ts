@@ -4,7 +4,10 @@ import { PSMConfig, Sync, SyncOperationLogger, Value, ValueUpdateOrigin } from "
 export interface OperationRunConfig<V extends Value, T extends Target<any, any>, S = null> {
     args: S[];
     logger: () => SyncOperationLogger<Sync<T>>;
+    /** The value when the operation started */
     value: V;
+    /** The value now, which the application may have changed while targets were read */
+    getValue: () => V;
     recents: V[];
     config: PSMConfig<V, T>;
     syncs: Sync<T>[];

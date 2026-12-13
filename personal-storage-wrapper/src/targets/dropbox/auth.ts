@@ -129,14 +129,16 @@ export const runAuthInPopup = (clientId: string, redirectURI?: string): Result<D
     new Result(async (resolve) => {
         const definiteRedirectURI = redirectURI || window.location.href.split("?")[0];
 
-        // Open separate window for auth
-        const { url, verifier } = await getAuthRedirectDetails(clientId, definiteRedirectURI);
+        // The popup opens on a blank page while the URL is worked out, which takes an await
+        const details = getAuthRedirectDetails(clientId, definiteRedirectURI);
+        const url = details.then(({ url }) => url);
         const code = await getFromPopup({ url, height: 800, width: 680 }, (context) => {
             if (context.location.href.split("?")[0] !== definiteRedirectURI) return null;
             return new URLSearchParams(context.location.search).get("code");
         });
         if (!code) return resolve({ type: "value", value: null });
 
+        const { verifier } = await details;
         resolve(await getConnectionForAuthCode(clientId, definiteRedirectURI, verifier, code));
     });
 

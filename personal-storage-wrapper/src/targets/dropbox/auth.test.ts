@@ -26,6 +26,16 @@ test("Falls back to the current page as the redirect URI", async () => {
     expect(opened.close).toHaveBeenCalled();
 });
 
+test("Opens the popup before waiting on anything, since Safari only allows one while the click is handled", async () => {
+    const opened = stubPopupLandingOn(window.location.href);
+
+    const connection = runAuthInPopup(CLIENT_ID);
+    expect(window.open).toHaveBeenCalledWith("", "_blank", expect.any(String));
+
+    expect((await connection).value?.refreshToken).toBe("test-refresh-token");
+    expect(opened.sentTo).toMatch(/^https:\/\/dropbox\.com\/oauth2\/authorize\?.*code_challenge=/);
+});
+
 test("Uses an explicit redirect URI when it is given one", async () => {
     const redirectURI = window.location.origin + "/elsewhere.html";
     stubPopupLandingOn(redirectURI);
@@ -85,15 +95,31 @@ test("Reports an exchange that fails on the way, rather than never returning", a
 
 const TOKENS = { access_token: "test-access-token", refresh_token: "test-refresh-token", expires_in: 14400 };
 
-/** A popup that has already come back to the given URL with an authorisation code on it */
+/**
+ * A popup that opens blank, on this page's origin as some browsers have it, and comes back to the given
+ * URL with an authorisation code on it a little after it is sent to Dropbox
+ */
 const stubPopupLandingOn = (
     url: string,
     exchange: { status: number; body: unknown } = { status: 200, body: TOKENS }
 ) => {
+    const blank = { origin: window.location.origin, href: "about:blank", search: "" };
+    const landing = { origin: window.location.origin, href: url + "?code=" + CODE, search: "?code=" + CODE };
+    let landed = false;
+
     const context = {
         closed: false,
         close: vi.fn(),
-        location: { origin: window.location.origin, href: url + "?code=" + CODE, search: "?code=" + CODE },
+        sentTo: null as string | null,
+        get location() {
+            return {
+                ...(landed ? landing : blank),
+                replace: (destination: string) => {
+                    context.sentTo = destination;
+                    setTimeout(() => (landed = true), 120);
+                },
+            };
+        },
     };
 
     window.open = vi.fn(() => context) as unknown as typeof window.open;

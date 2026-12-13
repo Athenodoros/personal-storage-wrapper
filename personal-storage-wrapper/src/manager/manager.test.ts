@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { DefaultDeserialisers } from "../main";
 import { MemoryTarget } from "../targets";
 import { noop } from "../utilities/data";
+import { decodeFromArrayBuffer, encodeToArrayBuffer } from "../utilities/buffers/encoding";
 import { ListBuffer } from "../utilities/listbuffer";
 import { PersonalStorageManager } from "./manager";
 import { ConflictingRemoteBehaviour, PSMCreationConfig, Sync, SyncStatus, toSync } from "./types";
@@ -117,8 +118,8 @@ test("Provides newest value to startup conflict handler", async () => {
 
     expect(handler).toHaveBeenCalledOnce();
     expect(handler).toHaveBeenCalledWith("A", expect.any(Function), [
-        { sync: syncA, value: valueA },
-        { sync: syncB, value: valueB },
+        { sync: expect.objectContaining({ target: syncA.target }), value: valueA },
+        { sync: expect.objectContaining({ target: syncB.target }), value: valueB },
     ]);
     expect(current).toBe("C");
 });
@@ -1092,6 +1093,123 @@ test("Starts from the default syncs when the saved ones can't be read", async ()
 
     expect(error).toHaveBeenCalledTimes(unreadable.length);
     error.mockRestore();
+});
+
+/**
+ * Saves to this device, which used to wait for every other target: a remote that had stalled kept a
+ * change out of the browser's own store, to be lost if the page was closed
+ */
+
+/** A local sync and a remote one, whose requests can be stalled by giving it a delay that never passes */
+const getLocalAndRemote = async (remoteValue = "A") => {
+    const local = await getTestSync({ value: "A", timestamp: 1000 });
+    local.target.local = true;
+    const remote = await getTestSync({ value: remoteValue, timestamp: 1000 });
+    return { local, remote };
+};
+const STALLED = DELAY * 1e6;
+
+/** What a target holds, without waiting on its delay */
+const held = ({ target }: Sync<MemoryTarget>) => target.value && JSON.parse(decodeFromArrayBuffer(target.value.buffer));
+const getSaved = (saveSyncData: ReturnType<typeof vi.fn>) =>
+    (JSON.parse(saveSyncData.mock.lastCall![0]) as { config: string }[]).map(({ config }) => JSON.parse(config));
+
+test("Saves every change to a local target while a remote one is stalled, and to both once it answers", async () => {
+    const { local, remote } = await getLocalAndRemote();
+    const manager = await getTestManager([local, remote]);
+    await vi.advanceTimersByTimeAsync(DELAY);
+
+    remote.target.delay = DELAY * 10;
+    const saving = manager.setValue("B");
+    await vi.advanceTimersByTimeAsync(DELAY);
+    expect(held(local)).toBe("B");
+
+    // This one is queued behind the first, which is still waiting on the remote
+    manager.setValue("C");
+    await vi.advanceTimersByTimeAsync(DELAY);
+    expect(held(local)).toBe("C");
+    expect(held(remote)).toBe("A");
+
+    const uploads = vi.spyOn(local.target, "write");
+    expect((await settle(saving)).saved.map(({ target }) => target)).toEqual([local.target, remote.target]);
+    await vi.advanceTimersByTimeAsync(DELAY * 30);
+    expect(held(remote)).toBe("C");
+    expect(uploads).not.toHaveBeenCalled(); // It held the value already
+    expect(manager.getSyncsState().map(({ status }) => status.type)).toEqual(["IN_STEP", "IN_STEP"]);
+    manager.close();
+});
+
+test("Saves to a local target while startup waits on a remote, without passing it off as a change made elsewhere", async () => {
+    const { local, remote } = await getLocalAndRemote("REMOTE");
+    local.lastProcessedWriteTime = new Date(1000);
+    remote.target.delay = DELAY * 2;
+
+    let seen: Date | undefined;
+    const manager = await getTestManager([local, remote], {
+        resolveConflictingSyncValuesOnStartup: async (original, _, syncs) => {
+            seen = syncs[0].sync.lastProcessedWriteTime;
+            return original;
+        },
+    });
+    manager.setValue("EDITED");
+    await vi.advanceTimersByTimeAsync(DELAY);
+    expect(held(local)).toBe("EDITED");
+
+    // The handler keeps the value the manager started with, which the local target no longer holds
+    await vi.advanceTimersByTimeAsync(DELAY * 10);
+    expect(seen).toEqual(new Date(1000));
+    expect(manager.getValue()).toBe("A");
+    expect(held(local)).toBe("A");
+    expect(held(remote)).toBe("A");
+    manager.close();
+});
+
+test("Leaves a local target alone during startup if it doesn't hold the value the manager started with", async () => {
+    const { local, remote } = await getLocalAndRemote("REMOTE");
+    local.lastProcessedWriteTime = new Date(1000);
+    local.target.delay = DELAY; // So the manager starts from the remote
+    const undecided = () => new Promise<string>(noop);
+
+    const manager = await getTestManager([local, remote], { resolveConflictingSyncValuesOnStartup: undecided });
+    expect(manager.getValue()).toBe("REMOTE");
+    manager.setValue("EDITED");
+    await vi.advanceTimersByTimeAsync(DELAY * 5);
+
+    expect(held(local)).toBe("A");
+    manager.close();
+});
+
+test("Doesn't save straight over a change another context made to a local target", async () => {
+    const { local, remote } = await getLocalAndRemote();
+    const manager = await getTestManager([local, remote]);
+    await vi.advanceTimersByTimeAsync(DELAY);
+
+    local.target.value = { timestamp: new Date(), buffer: encodeToArrayBuffer(JSON.stringify("OTHER")) };
+    remote.target.delay = STALLED;
+    manager.setValue("B");
+    await vi.advanceTimersByTimeAsync(DELAY);
+
+    expect(held(local)).toBe("OTHER");
+    manager.close();
+});
+
+test("Saves that a remote is behind while a write to it is queued, in case this session ends first", async () => {
+    const { local, remote } = await getLocalAndRemote();
+    const saveSyncData = vi.fn();
+    const manager = await getTestManager([local, remote], { saveSyncData });
+    await vi.advanceTimersByTimeAsync(DELAY);
+
+    // The second change is saved here while the first is still being sent, and the remote then stalls
+    remote.target.delay = DELAY;
+    manager.setValue("B");
+    await vi.advanceTimersByTimeAsync(DELAY * 1.5);
+    remote.target.delay = STALLED;
+    manager.setValue("C");
+    await vi.advanceTimersByTimeAsync(DELAY);
+
+    expect([held(local), held(remote)]).toEqual(["C", "B"]);
+    expect(getSaved(saveSyncData).map(({ missedWrite }) => missedWrite)).toEqual([false, true]);
+    manager.close();
 });
 
 /**

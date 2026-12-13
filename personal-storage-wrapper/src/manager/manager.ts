@@ -327,7 +327,7 @@ export class PersonalStorageManager<V extends Value, T extends Target<any, any> 
 
         this.syncsSnapshot = this.takeSyncsSnapshot();
         this.config.onSyncStatesUpdate(this.getSyncsCopy());
-        this.config.saveSyncData(getConfigFromSyncs(shared));
+        this.saveSyncs(shared);
 
         // A listener is application code, and one that throws must not stop the others
         this.syncsListeners.forEach((listener) => {
@@ -338,6 +338,9 @@ export class PersonalStorageManager<V extends Value, T extends Target<any, any> 
             }
         });
     };
+
+    private saveSyncs = (shared: Sync<T>[] = this.getSyncsToShare()) =>
+        this.config.saveSyncData(getConfigFromSyncs(shared));
 
     /**
      * The syncs as they are saved and sent to other contexts. While a write is queued, local targets may
@@ -399,6 +402,9 @@ export class PersonalStorageManager<V extends Value, T extends Target<any, any> 
 
                 await this.writeLocal(sync);
             }
+
+            // The local value may now depend on a target still being added, if this session ends before it has been
+            if (this.operations.running === "addition" && !this.closed) this.saveSyncs();
         }).catch((error) => console.error("PersonalStorageManager: a local save failed", error));
 
     private writeLocal = async (sync: Sync<T>): Promise<WriteOutcome> => {
@@ -482,6 +488,9 @@ export class PersonalStorageManager<V extends Value, T extends Target<any, any> 
             // Update value
             if (output.update && !deepEquals(output.update.value, this.value.value))
                 this.setNewValue(output.update.value, output.update.origin);
+
+            // A change made while a new target was read isn't left waiting for the first upload to it
+            if (operation === "addition" && this.operations.write.length) this.saveLocally();
 
             // Run writes
             if (output.writes && output.writes.length)

@@ -187,6 +187,7 @@ export class PersonalStorageManager<V extends Value, T extends Target<any, any> 
                 .map(({ sync }) => sync);
             if (emptySyncs.length) this.enqueueOperation("write", emptySyncs);
 
+            this.schedulePoll();
             return;
         }
 
@@ -326,7 +327,7 @@ export class PersonalStorageManager<V extends Value, T extends Target<any, any> 
 
             // Schedule polls regardless of missing poll period, in case it's updated to a value
             if (this.config.pollPeriodInSeconds === null) this.schedulePoll();
-            else this.enqueueOperation("poll", null);
+            else this.poll().then(this.schedulePoll);
         }, (this.config.pollPeriodInSeconds ?? 10) * 1000);
     };
 

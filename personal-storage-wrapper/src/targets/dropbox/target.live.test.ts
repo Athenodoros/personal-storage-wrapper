@@ -10,7 +10,8 @@
  * @vitest-environment jsdom
  */
 
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { transferableAbortController } from "node:util";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { encodeToArrayBuffer } from "../../utilities/buffers/encoding";
 import { DropboxTarget } from "./target";
 
@@ -34,9 +35,12 @@ const contents = async (target: DropboxTarget) => {
 describe.skipIf(!TOKEN)("Dropbox", () => {
     beforeAll(() => {
         Object.defineProperty(window.navigator, "onLine", { value: true, configurable: true });
+        // Node's `fetch` refuses the signals made by jsdom's own version of this
+        vi.stubGlobal("AbortController", transferableAbortController().constructor);
     });
     afterAll(async () => {
         await getDevice().delete();
+        vi.unstubAllGlobals();
     });
 
     test("makes a target from a refresh token, for its account, that can read another path of it", async () => {

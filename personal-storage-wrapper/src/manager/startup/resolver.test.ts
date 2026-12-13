@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { Value } from "../types";
+import { writeToAndUpdateSync } from "../utilities/requests";
 import { getBufferFromValue } from "../utilities/serialisation";
 import { getTestSync } from "../utilities/test";
 import { resolveInitialSyncValues, writeInitialSyncValues } from "./resolver";
@@ -13,7 +14,7 @@ test("Does nothing if no conflict", async () => {
     ];
 
     const result = await resolveInitialSyncValues({ val: "DEFAULT" }, () => ({ val: "DEFAULT" }), results, resolver);
-    await writeInitialSyncValues(result, results, () => logger);
+    await writeInitialSyncValues(result, results, (sync) => writeToAndUpdateSync(() => logger, sync, result));
 
     expect(resolver).not.toHaveBeenCalled();
     expect(logger).not.toHaveBeenCalled();
@@ -41,7 +42,7 @@ test("Writes back to empty sync", async () => {
     await writeInitialSyncValues(
         { val: "DEFAULT" },
         [await getQuickStoreWithValue({ val: "DEFAULT" }), { sync, result: { type: "value", value: null } }],
-        () => logger
+        (sync) => writeToAndUpdateSync(() => logger, sync, { val: "DEFAULT" })
     );
 
     expect(logger).toHaveBeenCalledTimes(2);
@@ -67,7 +68,7 @@ test("Calls conflict handler if there is a conflict and writes back to available
 
     const getCurrentValue = () => ({ val: "UNUSED_DEFAULT2" });
     const result = await resolveInitialSyncValues({ val: "DEFAULT" }, getCurrentValue, results, resolver);
-    await writeInitialSyncValues(result, results, () => logger);
+    await writeInitialSyncValues(result, results, (sync) => writeToAndUpdateSync(() => logger, sync, result));
 
     expect(resolver).toHaveBeenCalledOnce();
     expect(resolver).toHaveBeenCalledWith({ val: "DEFAULT" }, getCurrentValue, [

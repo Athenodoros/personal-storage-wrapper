@@ -346,6 +346,26 @@ test("Keeps polling on schedule, however the manager started", async () => {
     }
 });
 
+test("Asks about a change made elsewhere that arrives while the application makes its own", async () => {
+    const sync = await getTestSync({ value: "A" });
+    const resolveConflictingSyncsUpdate = vi.fn(async (value: string) => value);
+    const manager = await getTestManager([sync], { resolveConflictingSyncsUpdate });
+    await vi.advanceTimersByTimeAsync(DELAY);
+
+    await settle(writeToAndUpdateSync(() => noop, { ...sync }, "REMOTE"));
+    sync.target.delay = DELAY;
+    const polling = manager.poll();
+    await vi.advanceTimersByTimeAsync(DELAY * 1.5); // It has found the change, and is reading it
+    manager.setValue("EDITED");
+    await settle(polling);
+
+    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith("EDITED", expect.anything(), [
+        { sync: expect.anything(), value: expect.objectContaining({ value: "REMOTE" }) },
+    ]);
+    expect(manager.getValue()).toBe("EDITED");
+    expect(await value(sync)).toBe("EDITED");
+});
+
 test("Writes again to a sync that missed a write, if nothing else has written to it", async () => {
     const syncA = await getTestSync({ value: "A" });
     const syncB = await getTestSync({ value: "A" });

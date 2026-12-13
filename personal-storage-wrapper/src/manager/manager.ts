@@ -373,6 +373,7 @@ export class PersonalStorageManager<V extends Value, T extends Target<any, any> 
                 args: operations.map(({ argument }) => argument as any),
                 logger: this.logger,
                 value: this.value.value,
+                getValue: this.getValue,
                 recents: this.channel.recents.values(),
                 config: this.config,
                 syncs: this.syncs,

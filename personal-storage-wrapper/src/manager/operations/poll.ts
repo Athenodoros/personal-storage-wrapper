@@ -1,20 +1,28 @@
 import { Target } from "../../targets";
 import { deepEquals, deepEqualsList } from "../../utilities/data";
-import { ConflictingRemoteBehaviour, Sync, Value } from "../types";
-import { clearUnreadable, hasMovedOn, markInStep, readFromSync, timestampFromSync } from "../utilities/requests";
+import { ConflictingRemoteBehaviour, MaybeValue, Sync, Value } from "../types";
+import {
+    clearUnreadable,
+    hasMovedOn,
+    markBehind,
+    markInStep,
+    readFromSync,
+    timestampFromSync,
+} from "../utilities/requests";
 import { OperationRunConfig, OperationRunOutput } from "./types";
 
 export const PollOperationRunner = async <V extends Value, T extends Target<any, any>>({
     syncs,
     logger,
-    value,
+    value: startingValue,
+    getValue,
     recents,
     config,
 }: OperationRunConfig<V, T>): Promise<OperationRunOutput<V, T>> => {
     let writes: Sync<T>[] = [];
     let update: OperationRunOutput<V, T>["update"];
 
-    const conflicts: Parameters<ConflictingRemoteBehaviour<V, T>>[2] = [];
+    const movedOn: { sync: Sync<T>; value: MaybeValue<V> }[] = [];
     const failures: Sync<T>[] = [];
     await Promise.all(
         syncs.map(async (sync) => {
@@ -38,17 +46,21 @@ export const PollOperationRunner = async <V extends Value, T extends Target<any,
             }
 
             const result = await readFromSync<V, T>(logger, sync, config);
-            if (result.type === "error") return;
-            if (result.value !== null && deepEquals(result.value.value, value))
-                return markInStep(sync, result.value.timestamp);
-
-            if (result.value === null || recents.some((value) => deepEquals(value, result.value?.value))) {
-                writes.push(sync);
-            } else {
-                conflicts.push({ sync, value: result.value });
-            }
+            if (result.type === "value") movedOn.push({ sync, value: result.value });
         })
     );
+
+    // Only compared once everything is read, since the application may have changed the value meanwhile
+    const value = getValue();
+    const conflicts: Parameters<ConflictingRemoteBehaviour<V, T>>[2] = [];
+    movedOn.forEach(({ sync, value: held }) => {
+        if (held !== null && deepEquals(held.value, value)) markInStep(sync, held.timestamp);
+        else if (held === null || recents.some((recent) => deepEquals(recent, held.value))) writes.push(sync);
+        else conflicts.push({ sync, value: held });
+    });
+
+    // Then both copies have changed, and taking the target's would silently drop the application's
+    if (!deepEquals(value, startingValue)) conflicts.forEach(({ sync }) => markBehind(sync, "MOVED_ON"));
 
     if (
         deepEqualsList(conflicts.map(({ value }) => value.value)) &&

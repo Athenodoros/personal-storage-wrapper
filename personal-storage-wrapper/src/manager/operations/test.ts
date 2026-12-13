@@ -14,6 +14,7 @@ export const getTestOperationConfig = <S = null, V extends Value = any>(
     value: "DEFAULT" as unknown as V,
     recents: [],
     syncs: [],
+    getValue: () => config.value ?? ("DEFAULT" as unknown as V),
     ...config,
     config: {
         pollPeriodInSeconds: null,

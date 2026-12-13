@@ -40,6 +40,7 @@ const openDatabase = (version?: number) =>
 
 export class IndexedDBTarget implements Target<IndexedDBTargetType, IndexedDBTargetSerialisationConfig> {
     type: IndexedDBTargetType = IndexedDBTargetType;
+    readonly local = true;
     private id: string;
     private db: IDBDatabase | null;
 

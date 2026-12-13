@@ -1,15 +1,8 @@
 import { Target } from "../../targets";
 import { ResultValueType } from "../../targets/result";
 import { deepEquals } from "../../utilities/data";
-import {
-    ConflictingSyncStartupBehaviour,
-    MaybeValue,
-    Sync,
-    SyncOperationLogger,
-    TimestampedValue,
-    Value,
-} from "../types";
-import { markInStep, writeToAndUpdateSync } from "../utilities/requests";
+import { ConflictingSyncStartupBehaviour, MaybeValue, Sync, TimestampedValue, Value } from "../types";
+import { markInStep } from "../utilities/requests";
 
 interface StartupResult<V extends Value, T extends Target<any, any>> {
     sync: Sync<T>;
@@ -36,16 +29,16 @@ export const resolveInitialSyncValues = async <V extends Value, T extends Target
     return resolveConflictingSyncValuesOnStartup(value, getValue, syncsWithValues);
 };
 
-/** Writes the value to every target that was read and holds something else, or nothing */
+/** Has the value written to every target that was read and holds something else, or nothing */
 export const writeInitialSyncValues = <V extends Value, T extends Target<any, any>>(
     value: V,
     results: StartupResult<V, T>[],
-    logger: () => SyncOperationLogger<Sync<T>>
+    write: (sync: Sync<T>) => Promise<unknown>
 ) =>
     Promise.all(
         results.map(async ({ sync, result }) => {
             if (result.type === "value" && !deepEquals(result.value?.value, value)) {
-                await writeToAndUpdateSync(logger, sync, value);
+                await write(sync);
             } else if (result.type === "value" && result.value) {
                 markInStep(sync, result.value.timestamp);
             }

@@ -12,7 +12,7 @@ const getDropboxAuthorization = (connection: DropboxConnection): Result<string> 
     new Result(async (resolve) => {
         // An expiry that isn't a date at all - a connection deserialised from something odd - is refreshed too
         if (!(connection.expiry.valueOf() > Date.now())) {
-            const response = await fetch(
+            const response = await fetchWithTimeout(
                 `https://api.dropboxapi.com/oauth2/token?grant_type=refresh_token&client_id=${connection.clientId}&refresh_token=${connection.refreshToken}`,
                 {
                     headers: { "Content-Type": "application/json" },
@@ -45,6 +45,33 @@ const getDropboxAuthorization = (connection: DropboxConnection): Result<string> 
         resolve({ type: "value", value: `Bearer ${connection.accessToken}` });
     });
 
+const TIMEOUT_IN_SECONDS = 30;
+/** Uploads and downloads can be slow without being stuck */
+const TRANSFER_TIMEOUT_IN_SECONDS = 5 * 60;
+const TRANSFER_HOST = "https://content.dropboxapi.com/";
+
+/**
+ * A connection can stall without ever failing, and everything the manager has queued would wait behind
+ * the request. The timeout covers reading the response's body too.
+ */
+export const fetchWithTimeout = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = input instanceof Request ? input.url : String(input);
+    const seconds = url.startsWith(TRANSFER_HOST) ? TRANSFER_TIMEOUT_IN_SECONDS : TIMEOUT_IN_SECONDS;
+
+    const controller = new AbortController();
+    const timeout = setTimeout(
+        () => controller.abort(new Error(`Dropbox did not answer within ${seconds} seconds`)),
+        seconds * 1000
+    );
+
+    try {
+        return await fetch(input, { ...init, signal: controller.signal });
+    } catch (thrown) {
+        clearTimeout(timeout);
+        throw thrown;
+    }
+};
+
 /** A response's JSON, or an empty object for a body that isn't JSON - an error page from a proxy, say */
 const readJSON = (response: Response): Promise<Record<string, any>> =>
     response.json().then(
@@ -76,7 +103,7 @@ export const runDropboxQuery = (
         if (authorization.type === "error") return resolve(authorization);
 
         try {
-            let result = await fetch(input, {
+            let result = await fetchWithTimeout(input, {
                 ...init,
                 headers: { ...init?.headers, authorization: authorization.value },
             });

@@ -5,6 +5,7 @@ import { MemoryTargetSerialisationConfig, MemoryTargetType } from "./types";
 
 export class MemoryTarget implements Target<MemoryTargetType, MemoryTargetSerialisationConfig> {
     type = MemoryTargetType;
+    local?: boolean;
 
     public value: TargetValue;
     public delay: number;

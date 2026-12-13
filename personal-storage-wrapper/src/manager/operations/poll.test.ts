@@ -142,3 +142,31 @@ test("Asks about a value written over one it couldn't read, rather than taking i
     expect(resolveConflictingSyncsUpdate).toHaveBeenCalledOnce();
     expect(output.update).toBeUndefined();
 });
+
+/**
+ * The application can change the value while a poll is downloading another. Taking the download used to
+ * drop that change silently, since no write had failed yet to say that this side had changed too.
+ */
+test("Asks, rather than taking a remote value over one changed while it was read", async () => {
+    const sync = await getTestSync({ value: "VALUE1" });
+    sync.target.write(encodeToArrayBuffer(JSON.stringify("REMOTE")));
+    const resolveConflictingSyncsUpdate = vi.fn(async (value: string) => value);
+
+    const output = await PollOperationRunner(
+        getTestOperationConfig({
+            args: [null],
+            value: "VALUE1",
+            getValue: () => "EDITED",
+            syncs: [sync],
+            config: { resolveConflictingSyncsUpdate },
+        })
+    );
+
+    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith(
+        "EDITED",
+        [sync],
+        [{ sync, value: expect.objectContaining({ value: "REMOTE" }) }]
+    );
+    expect(output).toEqual({ update: undefined, writes: [sync] });
+    expect(sync.status).toEqual({ type: "BEHIND", cause: "MOVED_ON" });
+});

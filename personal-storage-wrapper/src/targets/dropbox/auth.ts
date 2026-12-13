@@ -1,6 +1,6 @@
 import { Result } from "../result";
 import { constructURLWithQueryParams, getFromPopup, loadFromSessionStorage, saveToSessionStorage } from "../utils";
-import { getDropboxErrorDetail, runDropboxQueryForJSON } from "./requests";
+import { fetchWithTimeout, getDropboxErrorDetail, runDropboxQueryForJSON } from "./requests";
 import { DropboxConnection, DropboxUserDetails } from "./types";
 
 // The dropbox API uses an alternate base64 encoding to stop URL encoding issues
@@ -63,7 +63,7 @@ const getConnectionForAuthCode = (
 ): Result<DropboxConnection> =>
     new Result(async (resolve) => {
         const expiry = new Date();
-        const response = await fetch(
+        const response = await fetchWithTimeout(
             constructURLWithQueryParams("https://api.dropboxapi.com/oauth2/token", {
                 grant_type: "authorization_code",
                 client_id: clientId,

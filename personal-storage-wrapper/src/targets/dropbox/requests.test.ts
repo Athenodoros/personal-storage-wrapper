@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { runDropboxQuery } from "./requests";
 import { DropboxConnection } from "./types";
 
@@ -150,4 +150,34 @@ test("Reports a refresh that comes back without a token, and doesn't send `undef
     expect(result).toEqual({ type: "error", error: "UNKNOWN", detail: "Dropbox did not refresh the token (503)" });
     expect(connection.accessToken).toBe("stale");
     expect(calls.every((url) => url.includes("oauth2/token"))).toBe(true);
+});
+
+/** A fetch on a connection that has stalled, which only ends when it is aborted */
+const stalledFetch = (async (_: RequestInfo | URL, init?: RequestInit) =>
+    new Promise((_, reject) =>
+        init?.signal?.addEventListener("abort", () => reject(init.signal!.reason))
+    )) as typeof fetch;
+
+test.each([
+    ["a request", "https://api.dropboxapi.com/2/files/get_metadata", 30],
+    ["an upload or download, for longer", "https://content.dropboxapi.com/2/files/upload", 300],
+])("Gives up on a connection that stalls: %s", async (_, url, seconds) => {
+    vi.useFakeTimers();
+    try {
+        globalThis.fetch = stalledFetch;
+        const settled = vi.fn();
+        runDropboxQuery({ ...getConnection(), expiry: new Date(Date.now() + 3600 * 1000) }, url).then(settled);
+
+        await vi.advanceTimersByTimeAsync(seconds * 1000 - 1);
+        expect(settled).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(settled).toHaveBeenCalledWith({
+            type: "error",
+            error: "UNKNOWN",
+            detail: `Dropbox did not answer within ${seconds} seconds`,
+        });
+    } finally {
+        vi.useRealTimers();
+    }
 });

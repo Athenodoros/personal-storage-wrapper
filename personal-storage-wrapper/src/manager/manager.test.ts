@@ -1366,6 +1366,34 @@ test("Doesn't write over a value saved elsewhere since, even with polling off", 
 });
 
 /**
+ * Another context that hasn't heard of the save yet still has the target in step. Taking its word for that
+ * while the save was being checked lost the record that the target had missed it, and the poll that followed
+ * took the other device's value in place of the save.
+ */
+test("Doesn't drop a save when another context says the target is in step while it is checked", async () => {
+    const id = "in-step-during-check";
+    const shared = await getTestSync({ value: "A", timestamp: 1000 });
+    shared.target.equals = (other) => other instanceof MemoryTarget; // As copies of one remote target are
+
+    const resolveConflictingSyncsUpdate = vi.fn(async (value: string) => value);
+    const manager = await getTestManager([shared], { id, resolveConflictingSyncsUpdate });
+    await vi.advanceTimersByTimeAsync(DELAY);
+    await settle(shared.target.write(await getBufferFromValue("OTHER", false)));
+
+    shared.target.delay = DELAY;
+    manager.setValue("B");
+    const channel = new PSMBroadcastChannel(id, new ListBuffer<string>(), DefaultDeserialisers, noop, noop);
+    channel.sendUpdatedSyncs([{ ...shared, status: { type: "IN_STEP" } }]);
+    await vi.advanceTimersByTimeAsync(DELAY * 10);
+
+    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledOnce();
+    expect(manager.getValue()).toBe("B");
+    expect(held(shared)).toBe("B");
+    channel.close();
+    manager.close();
+});
+
+/**
  * The check before a write can't see a save that lands between it and the write. The write expects
  * the target still to hold what the check found, so the target refuses it, and the poll that follows
  * hands the other value to the conflict handler - with nothing written over it in the meantime.

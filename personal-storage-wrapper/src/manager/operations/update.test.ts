@@ -19,6 +19,7 @@ test("Takes the syncs another context sent, keeping what this one found out abou
     failing.status = { type: "BEHIND", cause: "FAILED" };
     const caughtUp = await getTestSync();
     caughtUp.status = { type: "BEHIND", cause: "FAILED" };
+    caughtUp.lastProcessedWriteTime = new Date(1000);
     const unreachable = await getTestSync();
     unreachable.status = { type: "UNREACHABLE", cause: "OFFLINE" };
     const missedElsewhere = await getTestSync();
@@ -29,7 +30,7 @@ test("Takes the syncs another context sent, keeping what this one found out abou
     const sent: Sync[] = [
         { ...unreadable, status: behind },
         { ...failing, status: behind },
-        { ...caughtUp, status: { type: "IN_STEP" } },
+        { ...caughtUp, status: { type: "IN_STEP" }, lastProcessedWriteTime: new Date(2000) },
         { ...unreachable, status: { type: "IN_STEP" } },
         { ...missedElsewhere, status: behind },
     ];
@@ -49,4 +50,23 @@ test("Takes the syncs another context sent, keeping what this one found out abou
         behind,
     ]);
     expect(output.skipChannel).toBe(true);
+});
+
+test.each([
+    ["the same write", new Date(2000)],
+    ["an earlier write", new Date(1000)],
+    ["no write", undefined],
+])("Keeps a target behind when another context in step with it has processed %s", async (_, lastProcessedWriteTime) => {
+    const sync = await getTestSync();
+    sync.status = { type: "BEHIND", cause: "MOVED_ON" };
+    sync.lastProcessedWriteTime = new Date(2000);
+
+    const { syncs } = await UpdateOperationRunner(
+        getTestOperationConfig({
+            args: [[{ ...sync, status: { type: "IN_STEP" }, lastProcessedWriteTime }]],
+            syncs: [sync],
+        })
+    );
+
+    expect(syncs).toEqual([sync]);
 });

@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { DefaultDeserialisers } from "../main";
 import { MemoryTarget } from "../targets";
+import { Result } from "../targets/result";
 import { noop } from "../utilities/data";
 import { decodeFromArrayBuffer, encodeToArrayBuffer } from "../utilities/buffers/encoding";
 import { ListBuffer } from "../utilities/listbuffer";
@@ -1173,6 +1174,27 @@ test("Saves every change to a local target while a remote one is stalled, and to
     expect(manager.getSyncsState().map(({ status }) => status.type)).toEqual(["IN_STEP", "IN_STEP"]);
     manager.close();
 });
+
+test.each(["read", "written to"])(
+    "Saves a change made while a new target is %s, and lists the target with it, before the upload ends",
+    async (phase) => {
+        const { local, remote } = await getLocalAndRemote("REMOTE");
+        const saveSyncData = vi.fn();
+        const manager = await getTestManager([local], { saveSyncData });
+        await vi.advanceTimersByTimeAsync(DELAY);
+
+        const write = vi.spyOn(remote.target, "write").mockReturnValue(new Result(noop)); // Never finishes
+        manager.addTarget(remote.target, { compressed: false, replacing: "REMOTE" });
+        if (phase === "written to") await vi.waitFor(() => expect(write).toHaveBeenCalled());
+        expect(getSaved(saveSyncData)).toHaveLength(1);
+
+        manager.setValue("EDITED");
+        await vi.waitFor(() => expect(held(local)).toBe("EDITED"));
+        await vi.waitFor(() => expect(getSaved(saveSyncData)).toHaveLength(2));
+        expect(getSaved(saveSyncData)[1]).toMatchObject({ missedWrite: true });
+        manager.close();
+    }
+);
 
 test("Saves to a local target while startup waits on a remote, without passing it off as a change made elsewhere", async () => {
     const { local, remote } = await getLocalAndRemote("REMOTE");

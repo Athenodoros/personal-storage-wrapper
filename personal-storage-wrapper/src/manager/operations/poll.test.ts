@@ -251,3 +251,24 @@ test("Writes on the next poll to a target that couldn't be checked while another
 
     expect(second).toEqual({ update: undefined, writes: [syncB] });
 });
+
+test("Keeps why a target that couldn't be checked was already behind, when another's change is taken", async () => {
+    const syncA = await getTestSync({ value: "VALUE1" });
+    const syncB = await getTestSync({ value: "VALUE1" });
+    await PollOperationRunner(getTestOperationConfig({ args: [null], value: "VALUE1", syncs: [syncA, syncB] }));
+    syncA.target.write(encodeToArrayBuffer(JSON.stringify("CHANGE-IN-A")));
+    syncB.status = { type: "BEHIND", cause: "OFFLINE" };
+    vi.spyOn(syncB.target, "timestamp").mockReturnValueOnce(Result.error("OFFLINE"));
+
+    const output = await PollOperationRunner(
+        getTestOperationConfig({
+            args: [null],
+            value: "VALUE1",
+            syncs: [syncA, syncB],
+            config: { resolveConflictingSyncsUpdate: async () => "CHANGE-IN-A" },
+        })
+    );
+
+    expect(output.update?.value).toBe("CHANGE-IN-A");
+    expect(syncB.status).toEqual({ type: "BEHIND", cause: "OFFLINE" });
+});

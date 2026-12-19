@@ -1,5 +1,5 @@
 import { Target } from "../../targets";
-import { deepEquals, deepEqualsList } from "../../utilities/data";
+import { deepEquals, deepEqualsList, fingerprint } from "../../utilities/data";
 import { ConflictingRemoteBehaviour, MaybeValue, Sync, Value } from "../types";
 import {
     clearUnreadable,
@@ -55,7 +55,7 @@ export const PollOperationRunner = async <V extends Value, T extends Target<any,
     const conflicts: Parameters<ConflictingRemoteBehaviour<V, T>>[2] = [];
     movedOn.forEach(({ sync, value: held }) => {
         if (held !== null && deepEquals(held.value, value)) markInStep(sync, held.timestamp);
-        else if (held === null || recents.some((recent) => deepEquals(recent, held.value))) writes.push(sync);
+        else if (held === null || (recents.length && recents.includes(fingerprint(held.value)))) writes.push(sync);
         else conflicts.push({ sync, value: held });
     });
 

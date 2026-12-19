@@ -50,7 +50,7 @@ export interface PSMCreationConfig<V extends Value, T extends Target<any, any> =
     getSyncData: () => string | null;
     getDefaultSyncs: () => Promise<NewSync<T>[]>;
 
-    // Value Cache
+    // Value Cache: how long, and how many, of other contexts' values are recognised in a target as theirs
     valueCacheMillis: number | undefined;
     valueCacheCount: number | undefined;
 

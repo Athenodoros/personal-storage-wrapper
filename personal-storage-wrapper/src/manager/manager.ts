@@ -148,7 +148,7 @@ export class PersonalStorageManager<V extends Value, T extends Target<any, any> 
         id: string,
         start: StartValue<V, T>,
         deserialisers: Deserialisers<T>,
-        recents: ListBuffer<V>,
+        recents: ListBuffer<string>,
         config: PSMConfig<V, T>,
         resolveConflictingSyncValuesOnStartup: ConflictingSyncStartupBehaviour<V, T> | undefined
     ) {

@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import {
     deepEquals,
     deepEqualsList,
+    fingerprint,
     fromKeys,
     maxBy,
     maxByAsync,
@@ -139,6 +140,17 @@ test("Check deepEquals terminates on a self-referencing object", () => {
 
     expect(deepEquals(build(), build())).toBe(false);
     expect(deepEquals({ a: build() }, { a: build() })).toBe(false);
+});
+
+test("Check fingerprint tells values apart as they are saved", () => {
+    const value = { name: "A", list: [1, 2, { nested: true }] };
+    expect(fingerprint(value)).toBe(fingerprint(JSON.parse(JSON.stringify(value))));
+    expect(fingerprint({ ...value, dropped: undefined })).toBe(fingerprint(value));
+
+    expect(fingerprint({ ...value, name: "B" })).not.toBe(fingerprint(value));
+    expect(fingerprint({ ...value, list: [1, 2, { nested: false }] })).not.toBe(fingerprint(value));
+    expect(fingerprint("1")).not.toBe(fingerprint(1));
+    expect(fingerprint(null)).not.toBe(fingerprint(undefined));
 });
 
 test("Check deepEqualsList", () => {

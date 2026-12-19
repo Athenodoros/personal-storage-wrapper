@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { Value } from "../types";
-import { getAgreedValue, writeToAndUpdateSync } from "../utilities/requests";
+import { getAgreement, writeToAndUpdateSync } from "../utilities/requests";
 import { getBufferFromValue } from "../utilities/serialisation";
 import { getTestSync } from "../utilities/test";
 import { resolveInitialSyncValues, writeInitialSyncValues } from "./resolver";
@@ -107,5 +107,5 @@ test("Records the manager's own object, not the copy it read, for a target that 
         async () => undefined
     );
 
-    expect(getAgreedValue([sync], null)).toBe(value);
+    expect(getAgreement([sync], null)?.value).toBe(value);
 });

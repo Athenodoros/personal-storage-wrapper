@@ -11,7 +11,8 @@ import { noop } from "../../utilities/data";
 import { Sync, toSync } from "../types";
 import {
     carryProcessedValue,
-    getAgreedValue,
+    Agreement,
+    getAgreement,
     markInStep,
     readFromSync,
     readValueFromTarget,
@@ -205,30 +206,42 @@ test("Expects a target still to hold what was last seen there, and says when it 
     expect(write).toHaveBeenLastCalledWith(expect.any(ArrayBuffer), null);
 });
 
-describe("The value every target last held", () => {
+describe("What every target last held in common", () => {
     const processed = async (value: string, time: number) => {
         const sync = await getTestSync();
         markInStep(sync, new Date(time), value);
         return sync;
     };
+    const agreedAmong = (syncs: Sync[], previous: Agreement<string, Sync["target"]> | null = null) =>
+        getAgreement(syncs, previous)?.value ?? null;
+    const among = (value: string, syncs: Sync[]) => ({ value, targets: syncs.map(({ target }) => target) });
 
     test("is the one they all held as of their last processed writes", async () => {
         const syncs = [await processed("A", 1), await processed("A", 2)];
-        expect(getAgreedValue(syncs, null)).toBe("A");
-        expect(getAgreedValue(syncs, "EARLIER")).toBe("A");
+        expect(agreedAmong(syncs)).toBe("A");
+        expect(agreedAmong(syncs, among("EARLIER", syncs))).toBe("A");
+        expect(getAgreement(syncs, null)?.targets).toEqual(syncs.map(({ target }) => target));
     });
 
     test("stays what they held before, where one has since missed a write", async () => {
         const syncs = [await processed("B", 3), await processed("A", 2)];
-        expect(getAgreedValue(syncs, "A")).toBe("A");
+        expect(agreedAmong(syncs, among("A", syncs))).toBe("A");
+    });
+
+    test("isn't what the others held before a target was added, which it never held", async () => {
+        const existing = await processed("A", 2);
+        const added = await processed("B", 3);
+        expect(agreedAmong([existing, added], among("A", [existing]))).toBeNull();
     });
 
     test("is unknown where a target holds something this context hasn't seen", async () => {
         const other = await processed("A", 2);
         other.lastProcessedWriteTime = new Date(4); // Another context's write, sent with its syncs
-        expect(getAgreedValue([await processed("A", 1), other], "A")).toBeNull();
-        expect(getAgreedValue([await processed("A", 1), await getTestSync()], "A")).toBeNull();
-        expect(getAgreedValue([], "A")).toBeNull();
+        const one = await processed("A", 1);
+        expect(agreedAmong([one, other], among("A", [one, other]))).toBeNull();
+        const unread = await getTestSync();
+        expect(agreedAmong([one, unread], among("A", [one, unread]))).toBeNull();
+        expect(agreedAmong([], among("A", []))).toBeNull();
     });
 
     test("is carried by a copy of a sync, without the copy's own writes changing the original", async () => {
@@ -236,8 +249,8 @@ describe("The value every target last held", () => {
         const copy = { ...sync };
         markInStep(copy, new Date(2), "B");
 
-        expect(getAgreedValue([sync], null)).toBe("A");
-        expect(getAgreedValue([copy], null)).toBe("B");
+        expect(agreedAmong([sync])).toBe("A");
+        expect(agreedAmong([copy])).toBe("B");
     });
 
     test("is brought over to another context's copy of a sync, if both have processed the same write", async () => {
@@ -247,7 +260,7 @@ describe("The value every target last held", () => {
 
         carryProcessedValue(own, same);
         carryProcessedValue(own, later);
-        expect(getAgreedValue([same], null)).toBe("A");
-        expect(getAgreedValue([later], null)).toBeNull();
+        expect(agreedAmong([same])).toBe("A");
+        expect(agreedAmong([later])).toBeNull();
     });
 });

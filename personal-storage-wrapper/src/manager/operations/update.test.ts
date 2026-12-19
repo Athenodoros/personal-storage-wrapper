@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { Sync, SyncStatus } from "../types";
-import { getAgreedValue, markInStep } from "../utilities/requests";
+import { getAgreement, markInStep } from "../utilities/requests";
 import { getTestSync } from "../utilities/test";
 import { getTestOperationConfig } from "./test";
 import { UpdateOperationRunner } from "./update";
@@ -89,6 +89,7 @@ test("Keeps what a target held, where the other context has processed the same w
         getTestOperationConfig({ args: [[sent(own, 1000), sent(other, 2000)]], syncs: [own, other] })
     );
 
-    expect(getAgreedValue(output.syncs!.slice(0, 1), null)).toBe("A");
-    expect(getAgreedValue(output.syncs!, "A")).toBeNull();
+    expect(getAgreement(output.syncs!.slice(0, 1), null)?.value).toBe("A");
+    const before = { value: "A", targets: [own.target, other.target] };
+    expect(getAgreement(output.syncs!, before)).toBeNull();
 });

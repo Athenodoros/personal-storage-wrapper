@@ -1308,6 +1308,54 @@ test("Saves that a remote is behind while a write to it is queued, in case this 
     manager.close();
 });
 
+test("Doesn't tell the conflict handler that a target just added holds what the others held before it", async () => {
+    const local = await getTestSync({ value: "MINE", timestamp: 1000 });
+    local.target.local = true;
+    const remote = await getTestSync({ value: "THEIRS", timestamp: 1000 });
+
+    const resolveConflictingSyncsUpdate = vi.fn(async (value: string) => value);
+    const manager = await getTestManager([local], { resolveConflictingSyncsUpdate });
+    await vi.advanceTimersByTimeAsync(DELAY);
+
+    // Another device writes to the remote between the addition's read and its write, which is refused
+    const edit = { timestamp: new Date(5000), buffer: await getBufferFromValue("THEIRS+EDIT", false) };
+    vi.spyOn(remote.target, "write").mockImplementationOnce(() => {
+        remote.target.value = edit;
+        return Result.error("CONFLICT");
+    });
+    await settle(manager.addTarget(remote.target, { compressed: false, replacing: "THEIRS" }));
+    await vi.advanceTimersByTimeAsync(DELAY);
+
+    // The remote has never held "MINE"
+    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith("MINE", expect.anything(), expect.anything(), null);
+    manager.close();
+});
+
+test("Tells the conflict handler what every target held once a target added has been written", async () => {
+    const local = await getTestSync({ value: "MINE", timestamp: 1000 });
+    local.target.local = true;
+    const remote = await getTestSync({ value: "THEIRS", timestamp: 1000 });
+
+    const resolveConflictingSyncsUpdate = vi.fn(async (value: string) => value);
+    const manager = await getTestManager([local], { resolveConflictingSyncsUpdate });
+    await vi.advanceTimersByTimeAsync(DELAY);
+    await settle(manager.addTarget(remote.target, { compressed: false, replacing: "THEIRS" }));
+    await vi.advanceTimersByTimeAsync(DELAY);
+    expect(await value(remote)).toBe("MINE");
+
+    remote.target.value = { timestamp: new Date(Date.now() + 1000), buffer: await getBufferFromValue("EDIT", false) };
+    await settle(manager.setValue("MINE+EDIT"));
+    await vi.advanceTimersByTimeAsync(DELAY);
+
+    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith(
+        "MINE+EDIT",
+        expect.anything(),
+        expect.anything(),
+        "MINE"
+    );
+    manager.close();
+});
+
 /**
  * Utilities
  */

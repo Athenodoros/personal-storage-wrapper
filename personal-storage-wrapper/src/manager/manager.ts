@@ -29,7 +29,8 @@ import { clearSyncDataFromLocalStorage } from "./utilities/defaults";
 import {
     getValidationProblem,
     hasMovedOn,
-    getAgreedValue,
+    Agreement,
+    getAgreement,
     markInStep,
     markProcessed,
     reportUnreadableValue,
@@ -56,8 +57,8 @@ export class PersonalStorageManager<V extends Value, T extends Target<any, any> 
 
     private operations: OperationState;
     private syncs: Sync<T>[];
-    /** The value every target last held, as far as this context knows, for the conflict handler */
-    private agreed: V | null = null;
+    /** What every target last held in common, as far as this context knows, for the conflict handler */
+    private agreement: Agreement<V, T> | null = null;
     private syncsSnapshot: readonly Sync<T>[] = [];
     private syncsListeners = new Set<SyncsListener<T>>();
     private channel: PSMBroadcastChannel<V, T>;
@@ -248,10 +249,12 @@ export class PersonalStorageManager<V extends Value, T extends Target<any, any> 
                 .map(({ sync }) => sync);
             if (emptySyncs.length) this.enqueueOperation("write", emptySyncs);
 
-            this.agreed = getAgreedValue(this.syncs, this.agreed);
+            this.agreement = getAgreement(this.syncs, this.agreement);
             this.onSyncsUpdate(!deepEquals(originalSyncs, this.syncs));
             this.schedulePoll();
             this.operations.running = undefined;
+            // Only consulted while startup runs, and each holds a record of the value it started with
+            this.startedFrom.clear();
             this.resolveQueuedOperations();
         });
     }
@@ -483,7 +486,7 @@ export class PersonalStorageManager<V extends Value, T extends Target<any, any> 
                 value: this.value.value,
                 getValue: this.getValue,
                 recents: this.channel.recents.values(),
-                agreed: this.agreed,
+                agreed: this.agreement?.value ?? null,
                 config: this.config,
                 syncs: this.syncs,
             })) satisfies OperationRunOutput<V, T>;
@@ -511,7 +514,7 @@ export class PersonalStorageManager<V extends Value, T extends Target<any, any> 
                     })
                 );
 
-            this.agreed = getAgreedValue(this.syncs, this.agreed);
+            this.agreement = getAgreement(this.syncs, this.agreement);
 
             // Callback if dirty syncs, compared with what was last reported since a local save may have changed them
             if (!deepEquals(this.syncsSnapshot, this.syncs)) this.onSyncsUpdate(!output.skipChannel);

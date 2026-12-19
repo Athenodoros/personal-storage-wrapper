@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { getAgreedValue } from "../utilities/requests";
+import { getAgreement } from "../utilities/requests";
 import { getTestSync } from "../utilities/test";
 import { AdditionOperationRunner } from "./addition";
 import { getTestOperationConfig } from "./test";
@@ -167,5 +167,39 @@ test("Records the manager's own object, not the copy it read, for a target being
 
     await AdditionOperationRunner(getTestOperationConfig({ syncs: [syncA], args: [{ sync: syncB }], value }));
 
-    expect(getAgreedValue([syncB], null)).toBe(value);
+    expect(getAgreement([syncB], null)?.value).toBe(value);
+});
+
+test("Records the value the conflict handler kept, not the copy read, for a target being added that holds it", async () => {
+    const syncA = await getTestSync({ value: { val: "VALUE1" } });
+    const syncB = await getTestSync({ value: { val: "VALUE2" } });
+    const kept = { val: "VALUE2" };
+
+    await AdditionOperationRunner(
+        getTestOperationConfig({
+            syncs: [syncA],
+            args: [{ sync: syncB }],
+            value: { val: "VALUE1" },
+            config: { resolveConflictingSyncsUpdate: async () => kept },
+        })
+    );
+
+    expect(getAgreement([syncB], null)?.value).toBe(kept);
+});
+
+test("Records nothing in common for a target being added that holds what it replaces, until it is written", async () => {
+    const syncA = await getTestSync({ value: { val: "MINE" } });
+    const syncB = await getTestSync({ value: { val: "THEIRS" }, timestamp: 1000 });
+
+    const output = await AdditionOperationRunner(
+        getTestOperationConfig({
+            syncs: [syncA],
+            args: [{ sync: syncB, replacing: { val: "THEIRS" } }],
+            value: { val: "MINE" },
+        })
+    );
+
+    expect(output.writes).toEqual([syncB]);
+    expect(syncB.lastProcessedWriteTime).toEqual(new Date(1000));
+    expect(getAgreement([syncB], null)).toBeNull();
 });

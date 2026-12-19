@@ -10,7 +10,7 @@ export interface OperationRunConfig<V extends Value, T extends Target<any, any>,
     getValue: () => V;
     /** Fingerprints of the values other contexts have sent lately, which a target may yet be found holding */
     recents: string[];
-    /** The value every target last held, as far as this context knows: see `getAgreedValue` */
+    /** The value every target last held, as far as this context knows: see `getAgreement` */
     agreed: V | null;
     config: PSMConfig<V, T>;
     syncs: Sync<T>[];

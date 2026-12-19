@@ -95,10 +95,11 @@ export type ConflictingRemoteBehaviour<V extends Value, T extends Target<any, an
         value: TimestampedValue<V>;
     }[],
     /**
-     * The value every target last held, as far as this context knows, which the copies that disagree have each
-     * changed from: compared with it, a copy that is the same hasn't changed. Null where a target holds something
-     * this context hasn't seen, such as a value another context wrote, or it knows of nothing a target holds - as for
-     * a target being added.
+     * What every target held in common as of the last write this context processed to each: the value they all
+     * held then, or, where some have missed a write since, the one they all held before. A conflicting copy that is
+     * the same as it hasn't changed since. Null where this context hasn't processed some target's latest known
+     * write - another context reported a later one, or the target couldn't be read, holds a value that couldn't be
+     * decoded, or is being or has just been added - since the targets then have nothing known in common.
      */
     agreed: V | null
 ) => Promise<V>;

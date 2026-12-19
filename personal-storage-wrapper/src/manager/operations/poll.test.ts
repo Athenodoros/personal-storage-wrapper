@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { Result } from "../../targets/result";
 import { encodeToArrayBuffer } from "../../utilities/buffers/encoding";
-import { getAgreedValue, markInStep } from "../utilities/requests";
+import { getAgreement, markInStep } from "../utilities/requests";
 import { getTestSync } from "../utilities/test";
 import { PollOperationRunner } from "./poll";
 import { getTestOperationConfig } from "./test";
@@ -183,7 +183,7 @@ test("Records the manager's own object, not the copy it read, for a target that 
 
     await PollOperationRunner(getTestOperationConfig({ args: [null], value, getValue: () => value, syncs: [sync] }));
 
-    expect(getAgreedValue([sync], null)).toBe(value);
+    expect(getAgreement([sync], null)?.value).toBe(value);
 });
 
 test("Records the value it takes, for every target that holds it", async () => {
@@ -200,8 +200,8 @@ test("Records the value it takes, for every target that holds it", async () => {
     );
 
     expect(output.update).toEqual({ value: { val: "VALUE2" }, origin: "REMOTE" });
-    expect(getAgreedValue([syncA], null)).toBe(output.update!.value);
-    expect(getAgreedValue([syncB], null)).toBe(output.update!.value);
+    expect(getAgreement([syncA], null)?.value).toBe(output.update!.value);
+    expect(getAgreement([syncB], null)?.value).toBe(output.update!.value);
 });
 
 test("Records the value the conflict handler keeps, for a target that holds it", async () => {
@@ -224,5 +224,5 @@ test("Records the value the conflict handler keeps, for a target that holds it",
 
     expect(resolveConflictingSyncsUpdate).toHaveBeenCalledOnce();
     expect(output.update?.value).toEqual({ val: "REMOTE" });
-    expect(getAgreedValue([sync], null)).toBe(output.update!.value);
+    expect(getAgreement([sync], null)?.value).toBe(output.update!.value);
 });

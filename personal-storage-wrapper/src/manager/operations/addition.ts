@@ -1,7 +1,7 @@
 import { Target } from "../../targets";
 import { deepEquals, uniqEquals } from "../../utilities/data";
 import { ConflictingRemoteBehaviour, Sync, Value } from "../types";
-import { getBehindCause, markBehind, markInStep, markProcessed, readFromSync } from "../utilities/requests";
+import { getBehindCause, markBehind, markInStep, readFromSync } from "../utilities/requests";
 import { OperationRunConfig, OperationRunOutput } from "./types";
 
 /**
@@ -40,8 +40,9 @@ export const AdditionOperationRunner = async <V extends Value, T extends Target<
                 } else if (deepEquals(result.value.value, value)) {
                     markInStep(sync, result.value.timestamp, value);
                 } else if (replacing !== undefined && deepEquals(result.value.value, replacing)) {
-                    // Processed, so that a write that then fails still leaves nothing written there unseen
-                    markProcessed(sync, result.value.timestamp, replacing);
+                    // Processed, so that a write that then fails still leaves nothing written there unseen. No record
+                    // of what it holds: it has never held anything in common with the other targets.
+                    sync.lastProcessedWriteTime = result.value.timestamp;
                     writes.push(sync);
                 } else {
                     conflicts.push({ sync, value: result.value });

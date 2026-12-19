@@ -233,20 +233,33 @@ export const carryProcessedValue = <T extends Target<any, any>>(from: Sync<T>, t
         (to as WithProcessedValue)[PROCESSED_VALUE] = (from as WithProcessedValue)[PROCESSED_VALUE];
 };
 
+/** A value every target held as of its last write this context processed, and the targets that held it */
+export interface Agreement<V extends Value, T extends Target<any, any>> {
+    value: V;
+    targets: T[];
+}
+
 /**
- * The value every target last held, as far as this context knows: the one they all held as of their last
- * processed writes, or where a target has missed a write since, the one they held before - `previous`. Null
- * where a target holds something this context hasn't seen, or it knows of nothing a target holds.
+ * What every target last held in common, as far as this context knows. Where each holds what this context last
+ * processed there and they all hold the same, that. Where they differ because some have missed a write since, the
+ * agreement they had before, `previous`, as long as it was among every one of these targets: one added since has
+ * never held it. Null where this context hasn't processed a target's latest known write, or knows of nothing in
+ * common to all of them.
  */
-export const getAgreedValue = <V extends Value, T extends Target<any, any>>(
+export const getAgreement = <V extends Value, T extends Target<any, any>>(
     syncs: Sync<T>[],
-    previous: V | null
-): V | null => {
+    previous: Agreement<V, T> | null
+): Agreement<V, T> | null => {
     const held = syncs.map((sync) => getProcessedValue<V, T>(sync));
     if (held.length === 0 || held.some((processed) => processed === undefined)) return null;
 
     const [first, ...rest] = held as { value: V }[];
-    return rest.every(({ value }) => deepEquals(value, first.value)) ? first.value : previous;
+    if (rest.every(({ value }) => deepEquals(value, first.value)))
+        return { value: first.value, targets: syncs.map(({ target }) => target) };
+
+    const coversEvery =
+        previous !== null && syncs.every(({ target }) => previous.targets.some((held) => held.equals(target)));
+    return coversEvery ? previous : null;
 };
 
 /**

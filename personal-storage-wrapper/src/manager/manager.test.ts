@@ -361,9 +361,12 @@ test("Asks about a change made elsewhere that arrives while the application make
     manager.setValue("EDITED");
     await settle(polling);
 
-    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith("EDITED", expect.anything(), [
-        { sync: expect.anything(), value: expect.objectContaining({ value: "REMOTE" }) },
-    ]);
+    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith(
+        "EDITED",
+        expect.anything(),
+        [{ sync: expect.anything(), value: expect.objectContaining({ value: "REMOTE" }) }],
+        "A"
+    );
     expect(manager.getValue()).toBe("EDITED");
     expect(await value(sync)).toBe("EDITED");
 });
@@ -401,9 +404,13 @@ test("Reconciles a sync that missed a write and has moved on before writing to i
 
     // A poll is run for it straight away, even with polling off, and the conflict handler decides
     await vi.advanceTimersByTimeAsync(DELAY);
-    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith("B", expect.anything(), [
-        { sync: syncB, value: expect.objectContaining({ value: "OTHER" }) },
-    ]);
+    // Both held "A" before one missed the write that took the other to "B"
+    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith(
+        "B",
+        expect.anything(),
+        [{ sync: syncB, value: expect.objectContaining({ value: "OTHER" }) }],
+        "A"
+    );
     expect(await value(syncB)).toEqual("B");
 });
 
@@ -511,7 +518,9 @@ test("Correctly recovers from desyncs by calling conflict handler", async () => 
         [
             { sync: syncA, value: { value: "A", timestamp: expect.any(Date) } },
             { sync: syncB, value: { value: "B", timestamp: expect.any(Date) } },
-        ]
+        ],
+        // What all three held before the two that missed a write were written to by something else
+        "A"
     );
     expect(manager.getValue()).toBe("D");
     expect(await value(syncA)).toEqual("D");
@@ -648,9 +657,12 @@ test("Doesn't write over another manager's save to the same target, without broa
     // Each step takes the target's delay. A's check and write land after 1 and 2; B's check after 1.2,
     // its refused write after 2.2, then its poll's check and read after 3.2 and 4.2.
     await vi.advanceTimersByTimeAsync(DELAY * 4.5);
-    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith("C", expect.anything(), [
-        { sync: expect.anything(), value: expect.objectContaining({ value: "B" }) },
-    ]);
+    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith(
+        "C",
+        expect.anything(),
+        [{ sync: expect.anything(), value: expect.objectContaining({ value: "B" }) }],
+        "A"
+    );
 
     // B's handler kept its own value, which it writes over A's knowingly
     await vi.advanceTimersByTimeAsync(DELAY);

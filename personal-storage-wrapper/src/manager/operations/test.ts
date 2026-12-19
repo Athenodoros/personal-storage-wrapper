@@ -13,6 +13,7 @@ export const getTestOperationConfig = <S = null, V extends Value = any>(
     logger: () => noop,
     value: "DEFAULT" as unknown as V,
     recents: [],
+    agreed: null,
     syncs: [],
     getValue: () => config.value ?? ("DEFAULT" as unknown as V),
     ...config,

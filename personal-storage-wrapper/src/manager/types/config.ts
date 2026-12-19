@@ -93,5 +93,12 @@ export type ConflictingRemoteBehaviour<V extends Value, T extends Target<any, an
     conflicts: {
         sync: Sync<T>;
         value: TimestampedValue<V>;
-    }[]
+    }[],
+    /**
+     * The value every target last held, as far as this context knows, which the copies that disagree have each
+     * changed from: compared with it, a copy that is the same hasn't changed. Null where a target holds something
+     * this context hasn't seen, such as a value another context wrote, or it knows of nothing a target holds - as for
+     * a target being added.
+     */
+    agreed: V | null
 ) => Promise<V>;

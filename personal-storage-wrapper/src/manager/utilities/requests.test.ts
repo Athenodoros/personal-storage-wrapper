@@ -2,14 +2,23 @@
  * @vitest-environment jsdom
  */
 
-import { expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { MemoryTarget } from "../../targets/memory";
 import { Result } from "../../targets/result";
 import { compress } from "../../utilities/buffers/compression";
 import { encodeToArrayBuffer } from "../../utilities/buffers/encoding";
 import { noop } from "../../utilities/data";
 import { Sync, toSync } from "../types";
-import { readFromSync, readValueFromTarget, runWithLogger, timestampFromSync, writeToAndUpdateSync } from "./requests";
+import {
+    carryProcessedValue,
+    getAgreedValue,
+    markInStep,
+    readFromSync,
+    readValueFromTarget,
+    runWithLogger,
+    timestampFromSync,
+    writeToAndUpdateSync,
+} from "./requests";
 import { getTestSync } from "./test";
 
 /**
@@ -194,4 +203,51 @@ test("Expects a target still to hold what was last seen there, and says when it 
     await readFromSync(() => noop, sync);
     expect(await writeToAndUpdateSync(() => logger, sync, "F")).toBe("SAVED");
     expect(write).toHaveBeenLastCalledWith(expect.any(ArrayBuffer), null);
+});
+
+describe("The value every target last held", () => {
+    const processed = async (value: string, time: number) => {
+        const sync = await getTestSync();
+        markInStep(sync, new Date(time), value);
+        return sync;
+    };
+
+    test("is the one they all held as of their last processed writes", async () => {
+        const syncs = [await processed("A", 1), await processed("A", 2)];
+        expect(getAgreedValue(syncs, null)).toBe("A");
+        expect(getAgreedValue(syncs, "EARLIER")).toBe("A");
+    });
+
+    test("stays what they held before, where one has since missed a write", async () => {
+        const syncs = [await processed("B", 3), await processed("A", 2)];
+        expect(getAgreedValue(syncs, "A")).toBe("A");
+    });
+
+    test("is unknown where a target holds something this context hasn't seen", async () => {
+        const other = await processed("A", 2);
+        other.lastProcessedWriteTime = new Date(4); // Another context's write, sent with its syncs
+        expect(getAgreedValue([await processed("A", 1), other], "A")).toBeNull();
+        expect(getAgreedValue([await processed("A", 1), await getTestSync()], "A")).toBeNull();
+        expect(getAgreedValue([], "A")).toBeNull();
+    });
+
+    test("is carried by a copy of a sync, without the copy's own writes changing the original", async () => {
+        const sync = await processed("A", 1);
+        const copy = { ...sync };
+        markInStep(copy, new Date(2), "B");
+
+        expect(getAgreedValue([sync], null)).toBe("A");
+        expect(getAgreedValue([copy], null)).toBe("B");
+    });
+
+    test("is brought over to another context's copy of a sync, if both have processed the same write", async () => {
+        const own = await processed("A", 1);
+        const same = { ...(await getTestSync()), lastProcessedWriteTime: new Date(1) };
+        const later = { ...(await getTestSync()), lastProcessedWriteTime: new Date(2) };
+
+        carryProcessedValue(own, same);
+        carryProcessedValue(own, later);
+        expect(getAgreedValue([same], null)).toBe("A");
+        expect(getAgreedValue([later], null)).toBeNull();
+    });
 });

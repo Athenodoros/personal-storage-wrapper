@@ -90,5 +90,10 @@ export const PollOperationRunner = async <V extends Value, T extends Target<any,
         });
     }
 
+    // One that couldn't be checked or read has missed the value taken on, whatever it holds: left as only
+    // unreachable, it would be taken as in step with that value once reached, and its own change taken without asking
+    if (update !== undefined)
+        failures.forEach((sync) => markBehind(sync, sync.status.type === "UNREACHABLE" ? sync.status.cause : "FAILED"));
+
     return { writes, update };
 };

@@ -38,7 +38,7 @@ export const AdditionOperationRunner = async <V extends Value, T extends Target<
                 } else if (result.value === null) {
                     writes.push(sync);
                 } else if (deepEquals(result.value.value, value)) {
-                    markInStep(sync, result.value.timestamp, result.value.value);
+                    markInStep(sync, result.value.timestamp, value);
                 } else if (replacing !== undefined && deepEquals(result.value.value, replacing)) {
                     // Processed, so that a write that then fails still leaves nothing written there unseen
                     markProcessed(sync, result.value.timestamp, replacing);
@@ -58,9 +58,10 @@ export const AdditionOperationRunner = async <V extends Value, T extends Target<
             writes.push(...syncs);
         }
 
+        const kept = update?.value ?? value;
         conflicts.forEach((conflict) => {
             if (!deepEquals(conflict.value.value, newValue)) writes.push(conflict.sync);
-            else markInStep(conflict.sync, conflict.value.timestamp, conflict.value.value);
+            else markInStep(conflict.sync, conflict.value.timestamp, kept);
         });
     }
 

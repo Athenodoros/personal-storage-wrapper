@@ -1,4 +1,5 @@
 import { expect, test, vi } from "vitest";
+import { getAgreedValue } from "../utilities/requests";
 import { getTestSync } from "../utilities/test";
 import { AdditionOperationRunner } from "./addition";
 import { getTestOperationConfig } from "./test";
@@ -157,4 +158,14 @@ test("Tells the conflict handler that a target being added has held nothing in c
         [{ sync: syncB, value: expect.objectContaining({ value: { val: "VALUE2" } }) }],
         null
     );
+});
+
+test("Records the manager's own object, not the copy it read, for a target being added that holds the same", async () => {
+    const value = { val: "VALUE1" };
+    const syncA = await getTestSync({ value: { val: "VALUE1" } });
+    const syncB = await getTestSync({ value: { val: "VALUE1" } });
+
+    await AdditionOperationRunner(getTestOperationConfig({ syncs: [syncA], args: [{ sync: syncB }], value }));
+
+    expect(getAgreedValue([syncB], null)).toBe(value);
 });

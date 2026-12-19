@@ -40,7 +40,7 @@ export const writeInitialSyncValues = <V extends Value, T extends Target<any, an
             if (result.type === "value" && !deepEquals(result.value?.value, value)) {
                 await write(sync);
             } else if (result.type === "value" && result.value) {
-                markInStep(sync, result.value.timestamp, result.value.value);
+                markInStep(sync, result.value.timestamp, value);
             }
         })
     );

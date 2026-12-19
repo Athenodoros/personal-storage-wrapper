@@ -220,7 +220,7 @@ export class PersonalStorageManager<V extends Value, T extends Target<any, any> 
                 value.then((result) => {
                     // It can then be saved to while the others are read, since nothing in it is unseen
                     if (sync.target.local && result.value && deepEquals(result.value.value, start.value)) {
-                        markProcessed(sync, result.value.timestamp, result.value.value);
+                        markProcessed(sync, result.value.timestamp, start.value);
                         this.startedFrom.add(sync);
                     }
                     return { sync, result };

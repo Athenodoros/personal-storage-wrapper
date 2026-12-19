@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { Result } from "../../targets/result";
 import { encodeToArrayBuffer } from "../../utilities/buffers/encoding";
+import { getAgreedValue, markInStep } from "../utilities/requests";
 import { getTestSync } from "../utilities/test";
 import { PollOperationRunner } from "./poll";
 import { getTestOperationConfig } from "./test";
@@ -170,4 +171,58 @@ test("Asks, rather than taking a remote value over one changed while it was read
     );
     expect(output).toEqual({ update: undefined, writes: [sync] });
     expect(sync.status).toEqual({ type: "BEHIND", cause: "MOVED_ON" });
+});
+
+/**
+ * A copy read from a target is a whole value of its own, which JavaScript engines don't merge with an equal one,
+ * so what a target holds is recorded as the manager's own object wherever the two are equal
+ */
+test("Records the manager's own object, not the copy it read, for a target that holds the same", async () => {
+    const value = { val: "VALUE" };
+    const sync = await getTestSync({ value: { val: "VALUE" } });
+
+    await PollOperationRunner(getTestOperationConfig({ args: [null], value, getValue: () => value, syncs: [sync] }));
+
+    expect(getAgreedValue([sync], null)).toBe(value);
+});
+
+test("Records the value it takes, for every target that holds it", async () => {
+    const syncA = await getTestSync({ value: { val: "VALUE1" } });
+    const syncB = await getTestSync({ value: { val: "VALUE1" } });
+    const value = { val: "VALUE1" };
+    markInStep(syncA, new Date(0), value);
+    markInStep(syncB, new Date(0), value);
+    syncA.target.write(encodeToArrayBuffer(JSON.stringify({ val: "VALUE2" })));
+    syncB.target.write(encodeToArrayBuffer(JSON.stringify({ val: "VALUE2" })));
+
+    const output = await PollOperationRunner(
+        getTestOperationConfig({ args: [null], value, getValue: () => value, syncs: [syncA, syncB] })
+    );
+
+    expect(output.update).toEqual({ value: { val: "VALUE2" }, origin: "REMOTE" });
+    expect(getAgreedValue([syncA], null)).toBe(output.update!.value);
+    expect(getAgreedValue([syncB], null)).toBe(output.update!.value);
+});
+
+test("Records the value the conflict handler keeps, for a target that holds it", async () => {
+    const sync = await getTestSync({ value: { val: "VALUE1" } });
+    markInStep(sync, new Date(0), { val: "VALUE1" });
+    sync.status = { type: "BEHIND", cause: "OFFLINE" }; // So both have changed, and the handler is asked
+    sync.target.write(encodeToArrayBuffer(JSON.stringify({ val: "REMOTE" })));
+    const value = { val: "LOCAL" };
+    const resolveConflictingSyncsUpdate = vi.fn(async () => ({ val: "REMOTE" }));
+
+    const output = await PollOperationRunner(
+        getTestOperationConfig({
+            args: [null],
+            value,
+            getValue: () => value,
+            syncs: [sync],
+            config: { resolveConflictingSyncsUpdate },
+        })
+    );
+
+    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledOnce();
+    expect(output.update?.value).toEqual({ val: "REMOTE" });
+    expect(getAgreedValue([sync], null)).toBe(output.update!.value);
 });

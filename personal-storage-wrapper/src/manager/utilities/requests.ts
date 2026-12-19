@@ -206,7 +206,11 @@ export const getValidationProblem = (value: unknown, validate?: (value: unknown)
 const PROCESSED_VALUE = Symbol("processed value");
 type WithProcessedValue = { [PROCESSED_VALUE]?: { time: number; value: Value } };
 
-/** Records that the manager has written a target's value, or read it, as of the target's timestamp for it */
+/**
+ * Records that the manager has written a target's value, or read it, as of the target's timestamp for it. Given
+ * the manager's own object for it wherever there is one, rather than a copy read from the target, so that the
+ * record keeps nothing alive that the manager doesn't hold or hasn't held already.
+ */
 export const markProcessed = <V extends Value, T extends Target<any, any>>(
     sync: Sync<T>,
     timestamp: Date,

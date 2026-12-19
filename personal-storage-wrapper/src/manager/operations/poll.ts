@@ -55,7 +55,7 @@ export const PollOperationRunner = async <V extends Value, T extends Target<any,
     const value = getValue();
     const conflicts: Parameters<ConflictingRemoteBehaviour<V, T>>[2] = [];
     movedOn.forEach(({ sync, value: held }) => {
-        if (held !== null && deepEquals(held.value, value)) markInStep(sync, held.timestamp, held.value);
+        if (held !== null && deepEquals(held.value, value)) markInStep(sync, held.timestamp, value);
         else if (held === null || (recents.length && recents.includes(fingerprint(held.value)))) writes.push(sync);
         else conflicts.push({ sync, value: held });
     });
@@ -67,8 +67,9 @@ export const PollOperationRunner = async <V extends Value, T extends Target<any,
         deepEqualsList(conflicts.map(({ value }) => value.value)) &&
         conflicts.some(({ sync }) => sync.status.type === "IN_STEP")
     ) {
-        update = { value: conflicts[0].value.value, origin: "REMOTE" };
-        conflicts.forEach(({ sync, value }) => markInStep(sync, value.timestamp, value.value));
+        const taken = conflicts[0].value.value;
+        update = { value: taken, origin: "REMOTE" };
+        conflicts.forEach(({ sync, value }) => markInStep(sync, value.timestamp, taken));
         writes = syncs.filter(
             (sync) =>
                 !conflicts.some((conflict) => conflict.sync.target.equals(sync.target)) && !failures.includes(sync)
@@ -80,12 +81,13 @@ export const PollOperationRunner = async <V extends Value, T extends Target<any,
             update = { value: newValue, origin: "CONFLICT" };
         }
 
+        const kept = update?.value ?? value;
         syncs.forEach((sync) => {
             if (failures.includes(sync)) return;
 
             const conflict = conflicts.find((conflict) => conflict.sync.target.equals(sync.target));
             if (conflict === undefined || !deepEquals(conflict.value.value, newValue)) writes.push(sync);
-            else markInStep(sync, conflict.value.timestamp, conflict.value.value);
+            else markInStep(sync, conflict.value.timestamp, kept);
         });
     }
 

@@ -127,12 +127,20 @@ const managers = new Set<string>();
 /** Lets a closed manager's id be used again, rather than tripping the duplicate check below */
 export const deregisterPSM = (id: string) => void managers.delete(id);
 
+/**
+ * How long another context's value is recognised in a target, as that context's write rather than another
+ * device's change. A write to a slow remote may land minutes after the value was sent, and this context may have
+ * changed it since, so this outlasts the longest Dropbox is given for a transfer (`TRANSFER_TIMEOUT_IN_SECONDS`, five minutes)
+ * with room to spare. Only fingerprints are kept, so a long window costs a few bytes for each value sent.
+ */
+export const RECENT_VALUE_MILLIS = 10 * 60 * 1000;
+
 export async function createPSM<V extends Value, T extends Target<any, any>>(
     createPSMObject: (
         id: string,
         start: StartValue<V, T>,
         deserialisers: Deserialisers<T>,
-        recents: ListBuffer<V>,
+        recents: ListBuffer<string>,
         config: PSMConfig<V, T>,
         resolveConflictingSyncValuesOnStartup: ConflictingSyncStartupBehaviour<V, T> | undefined
     ) => PersonalStorageManager<V, T>,
@@ -195,9 +203,9 @@ export async function createPSM<V extends Value, T extends Target<any, any>>(
         validate: latestConfig.validate ?? (() => null),
         onUnreadableValue: latestConfig.onUnreadableValue ?? noop,
     };
-    const buffer = new ListBuffer<V>([], {
+    const buffer = new ListBuffer<string>([], {
         maxLength: latestConfig.valueCacheCount,
-        maxMillis: latestConfig.valueCacheMillis ?? 3000,
+        maxMillis: latestConfig.valueCacheMillis ?? RECENT_VALUE_MILLIS,
     });
 
     const manager = createPSMObject(

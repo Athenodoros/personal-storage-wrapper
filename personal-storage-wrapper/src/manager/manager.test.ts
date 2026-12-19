@@ -692,6 +692,33 @@ test("Handles poll soon after new value from broadcast", async () => {
 });
 
 /**
+ * Another context's value, which this one has taken and changed since, reaches a target only after a while, as
+ * an upload to a slow remote can. The target holding it is not another device's change. It used to be recognised
+ * for three seconds, after which it went to the conflict handler.
+ */
+test("Recognises a value another context sent, however long its write took to land", async () => {
+    const id = "slow-write-from-another-context";
+    const resolveConflictingSyncsUpdate = vi.fn(async (local: string) => local);
+
+    const sync = await getTestSync({ value: "A" });
+    const manager = await getTestManager([sync], { id, resolveConflictingSyncsUpdate });
+    const other = new PSMBroadcastChannel(id, new ListBuffer<string>(), DefaultDeserialisers, noop, noop);
+
+    other.sendNewValue({ value: "B", timestamp: new Date() });
+    await vi.waitFor(() => expect(manager.getValue()).toBe("B"));
+    await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+    (sync.target as MemoryTarget).value = { timestamp: new Date(), buffer: await getBufferFromValue("B", false) };
+
+    // The save finds the target moved on, and the poll it asks for reads it
+    await settle(manager.setValue("C"));
+    await settle(manager.poll());
+
+    expect(resolveConflictingSyncsUpdate).not.toHaveBeenCalled();
+    expect(await value(sync)).toBe("C");
+    other.close();
+});
+
+/**
  * Shutdown
  */
 

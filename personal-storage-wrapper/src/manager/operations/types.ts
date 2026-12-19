@@ -8,7 +8,8 @@ export interface OperationRunConfig<V extends Value, T extends Target<any, any>,
     value: V;
     /** The value now, which the application may have changed while targets were read */
     getValue: () => V;
-    recents: V[];
+    /** Fingerprints of the values other contexts have sent lately, which a target may yet be found holding */
+    recents: string[];
     config: PSMConfig<V, T>;
     syncs: Sync<T>[];
 }

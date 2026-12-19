@@ -101,6 +101,36 @@ export const deepEqualsList = <T>(array: T[]): boolean => {
 };
 
 /**
+ * Fingerprints
+ *
+ * A value as a target holds it - JSON, which every target is written - reduced to a few bytes, so that a value
+ * can be recognised later without being kept. Two values with the same fingerprint are the same once saved: a
+ * key whose value is undefined, which saving drops, makes no difference. Two runs of cyrb53 with different seeds
+ * give 106 bits, which leaves no chance worth counting that two different values share one. It is a hash written
+ * here rather than `crypto.subtle`'s, which an insecure context lacks and which can only be awaited.
+ */
+export const fingerprint = (value: unknown): string => {
+    const json = JSON.stringify(value) ?? "undefined";
+    return cyrb53(json, 0).toString(36) + ":" + cyrb53(json, 1).toString(36);
+};
+
+/** A fast 53-bit string hash, by bryc (public domain): https://github.com/bryc/code/blob/master/jshash/experimental/cyrb53.js */
+const cyrb53 = (text: string, seed: number) => {
+    let h1 = 0xdeadbeef ^ seed;
+    let h2 = 0x41c6ce57 ^ seed;
+    for (let i = 0; i < text.length; i++) {
+        const char = text.charCodeAt(i);
+        h1 = Math.imul(h1 ^ char, 2654435761);
+        h2 = Math.imul(h2 ^ char, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507);
+    h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507);
+    h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return 4294967296 * (2097151 & h2) + (h1 >>> 0);
+};
+
+/**
  * Array Utils
  */
 export const last = <T>(array: T[]): T | undefined => array[array.length - 1];

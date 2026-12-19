@@ -1,6 +1,6 @@
 import { Target } from "../../targets";
 import { TypedBroadcastChannel } from "../../utilities/channel";
-import { noop } from "../../utilities/data";
+import { fingerprint, noop } from "../../utilities/data";
 import { ListBuffer } from "../../utilities/listbuffer";
 import { Deserialisers, Sync, TimestampedValue, Value } from "../types";
 import { getConfigFromSyncs, getSyncsFromConfig } from "./serialisation";
@@ -21,7 +21,8 @@ const hasLocks = () => typeof navigator !== "undefined" && "locks" in navigator;
 
 export class PSMBroadcastChannel<V extends Value, T extends Target<any, any>> {
     private channel: TypedBroadcastChannel<PSMBroadcastChannelMessage<V>>;
-    public recents: ListBuffer<V>;
+    /** Fingerprints of the values other contexts have sent lately: see `RECENT_VALUE_MILLIS` */
+    public recents: ListBuffer<string>;
 
     private closed: boolean = false;
     private lockPrefix: string;
@@ -30,7 +31,7 @@ export class PSMBroadcastChannel<V extends Value, T extends Target<any, any>> {
 
     constructor(
         id: string,
-        recents: ListBuffer<V>,
+        recents: ListBuffer<string>,
         deserialisers: Deserialisers<T>,
         handleNewValue: (value: TimestampedValue<V>) => void,
         handleUpdateSyncs: (syncs: Sync<T>[]) => void
@@ -38,7 +39,7 @@ export class PSMBroadcastChannel<V extends Value, T extends Target<any, any>> {
         this.recents = recents;
         this.channel = new TypedBroadcastChannel<PSMBroadcastChannelMessage<V>>(id, async (message) => {
             if (message.type === "VALUE") {
-                recents.push(message.value.value);
+                recents.push(fingerprint(message.value.value));
                 handleNewValue(message.value);
             } else {
                 const sync = await getSyncsFromConfig(message.syncs, deserialisers);

@@ -7,6 +7,7 @@
 
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { MemoryTarget, MemoryTargetType } from "../../targets/memory";
+import { fingerprint } from "../../utilities/data";
 import { ListBuffer } from "../../utilities/listbuffer";
 import { PSMBroadcastChannel } from "./channel";
 import { DELAY, getTestSync } from "./test";
@@ -26,7 +27,7 @@ test("Correctly updates values", async () => {
     expect(syncsA).not.toHaveBeenCalled();
     expect(valueB).toHaveBeenCalledWith({ value: "TEST", timestamp });
     expect(syncsB).not.toHaveBeenCalled();
-    expect(channelB.recents.values()).toEqual(["TEST"]);
+    expect(channelB.recents.values()).toEqual([fingerprint("TEST")]);
 
     // Kept for at least `maxMillis`, and dropped by a timer that runs that often
     await vi.advanceTimersByTimeAsync(DELAY * 4);
@@ -77,7 +78,7 @@ test("Sends every value, rather than the latest, once another channel is open", 
     channelA.sendNewValue({ value: "SECOND", timestamp: new Date() });
 
     await vi.waitFor(() => expect(valueB).toHaveBeenCalledTimes(2));
-    expect(channelB.recents.values()).toEqual(["SECOND", "FIRST"]);
+    expect(channelB.recents.values()).toEqual([fingerprint("SECOND"), fingerprint("FIRST")]);
 
     channelA.close();
     channelB.close();

@@ -170,3 +170,41 @@ test("Asks, rather than taking a remote value over one changed while it was read
     expect(output).toEqual({ update: undefined, writes: [sync] });
     expect(sync.status).toEqual({ type: "BEHIND", cause: "MOVED_ON" });
 });
+
+/**
+ * A target that has moved on, but whose download then fails, holds something the manager hasn't seen. It is
+ * read again on the next poll rather than written over when another target's change is taken or settled.
+ */
+test("Doesn't write over a target that has moved on but couldn't be read, when taking another's change", async () => {
+    const syncA = await getTestSync({ value: "VALUE1" });
+    syncA.target.write(encodeToArrayBuffer(JSON.stringify("CHANGE-IN-A")));
+    const syncB = await getTestSync({ value: "VALUE1" });
+    syncB.target.write(encodeToArrayBuffer(JSON.stringify("CHANGE-IN-B")));
+    vi.spyOn(syncB.target, "read").mockReturnValueOnce(Result.error("OFFLINE"));
+
+    const output = await PollOperationRunner(
+        getTestOperationConfig({ args: [null], value: "VALUE1", syncs: [syncA, syncB] })
+    );
+
+    expect(output).toEqual({ update: { value: "CHANGE-IN-A", origin: "REMOTE" }, writes: [] });
+});
+
+test("Doesn't write over a target that has moved on but couldn't be read, when settling a conflict", async () => {
+    const syncA = await getTestSync({ value: "VALUE1" });
+    syncA.target.write(encodeToArrayBuffer(JSON.stringify("CHANGE-IN-A")));
+    const syncB = await getTestSync({ value: "VALUE1" });
+    syncB.target.write(encodeToArrayBuffer(JSON.stringify("CHANGE-IN-B")));
+    vi.spyOn(syncB.target, "read").mockReturnValueOnce(Result.error("UNKNOWN"));
+    const syncC = await getTestSync({ value: "VALUE1" });
+
+    const output = await PollOperationRunner(
+        getTestOperationConfig({
+            args: [null],
+            value: "VALUE2",
+            syncs: [syncA, syncB, syncC],
+            config: { resolveConflictingSyncsUpdate: async (value: string) => value },
+        })
+    );
+
+    expect(output.writes).toEqual([syncA, syncC]);
+});

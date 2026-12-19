@@ -45,8 +45,10 @@ export const PollOperationRunner = async <V extends Value, T extends Target<any,
                 return;
             }
 
+            // One that has moved on but can't be read holds something unseen, so it isn't written over
             const result = await readFromSync<V, T>(logger, sync, config);
             if (result.type === "value") movedOn.push({ sync, value: result.value });
+            else failures.push(sync);
         })
     );
 

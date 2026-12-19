@@ -165,7 +165,8 @@ test("Asks, rather than taking a remote value over one changed while it was read
     expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith(
         "EDITED",
         [sync],
-        [{ sync, value: expect.objectContaining({ value: "REMOTE" }) }]
+        [{ sync, value: expect.objectContaining({ value: "REMOTE" }) }],
+        null
     );
     expect(output).toEqual({ update: undefined, writes: [sync] });
     expect(sync.status).toEqual({ type: "BEHIND", cause: "MOVED_ON" });

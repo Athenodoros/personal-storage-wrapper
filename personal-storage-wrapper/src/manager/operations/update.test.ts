@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { Sync, SyncStatus } from "../types";
+import { getAgreedValue, markInStep } from "../utilities/requests";
 import { getTestSync } from "../utilities/test";
 import { getTestOperationConfig } from "./test";
 import { UpdateOperationRunner } from "./update";
@@ -69,4 +70,25 @@ test.each([
     );
 
     expect(syncs).toEqual([sync]);
+});
+
+test("Keeps what a target held, where the other context has processed the same write to it", async () => {
+    const own = await getTestSync();
+    markInStep(own, new Date(1000), "A");
+    const other = await getTestSync();
+    markInStep(other, new Date(1000), "A");
+
+    // Sent syncs are deserialised, and carry nothing of what a target held
+    const sent = (sync: Sync, time: number): Sync => ({
+        target: sync.target,
+        compressed: sync.compressed,
+        status: { type: "IN_STEP" },
+        lastProcessedWriteTime: new Date(time),
+    });
+    const output = await UpdateOperationRunner(
+        getTestOperationConfig({ args: [[sent(own, 1000), sent(other, 2000)]], syncs: [own, other] })
+    );
+
+    expect(getAgreedValue(output.syncs!.slice(0, 1), null)).toBe("A");
+    expect(getAgreedValue(output.syncs!, "A")).toBeNull();
 });

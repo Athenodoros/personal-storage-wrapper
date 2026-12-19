@@ -17,6 +17,7 @@ export const PollOperationRunner = async <V extends Value, T extends Target<any,
     value: startingValue,
     getValue,
     recents,
+    agreed,
     config,
 }: OperationRunConfig<V, T>): Promise<OperationRunOutput<V, T>> => {
     let writes: Sync<T>[] = [];
@@ -54,7 +55,7 @@ export const PollOperationRunner = async <V extends Value, T extends Target<any,
     const value = getValue();
     const conflicts: Parameters<ConflictingRemoteBehaviour<V, T>>[2] = [];
     movedOn.forEach(({ sync, value: held }) => {
-        if (held !== null && deepEquals(held.value, value)) markInStep(sync, held.timestamp);
+        if (held !== null && deepEquals(held.value, value)) markInStep(sync, held.timestamp, held.value);
         else if (held === null || (recents.length && recents.includes(fingerprint(held.value)))) writes.push(sync);
         else conflicts.push({ sync, value: held });
     });
@@ -67,13 +68,13 @@ export const PollOperationRunner = async <V extends Value, T extends Target<any,
         conflicts.some(({ sync }) => sync.status.type === "IN_STEP")
     ) {
         update = { value: conflicts[0].value.value, origin: "REMOTE" };
-        conflicts.forEach(({ sync, value }) => markInStep(sync, value.timestamp));
+        conflicts.forEach(({ sync, value }) => markInStep(sync, value.timestamp, value.value));
         writes = syncs.filter(
             (sync) =>
                 !conflicts.some((conflict) => conflict.sync.target.equals(sync.target)) && !failures.includes(sync)
         );
     } else if (conflicts.length) {
-        const newValue = await config.resolveConflictingSyncsUpdate(value, syncs, conflicts);
+        const newValue = await config.resolveConflictingSyncsUpdate(value, syncs, conflicts, agreed);
 
         if (!deepEquals(newValue, value)) {
             update = { value: newValue, origin: "CONFLICT" };
@@ -84,7 +85,7 @@ export const PollOperationRunner = async <V extends Value, T extends Target<any,
 
             const conflict = conflicts.find((conflict) => conflict.sync.target.equals(sync.target));
             if (conflict === undefined || !deepEquals(conflict.value.value, newValue)) writes.push(sync);
-            else markInStep(sync, conflict.value.timestamp);
+            else markInStep(sync, conflict.value.timestamp, conflict.value.value);
         });
     }
 

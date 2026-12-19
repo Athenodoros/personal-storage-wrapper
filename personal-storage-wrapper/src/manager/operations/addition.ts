@@ -1,7 +1,7 @@
 import { Target } from "../../targets";
 import { deepEquals, uniqEquals } from "../../utilities/data";
 import { ConflictingRemoteBehaviour, Sync, Value } from "../types";
-import { getBehindCause, markBehind, markInStep, readFromSync } from "../utilities/requests";
+import { getBehindCause, markBehind, markInStep, markProcessed, readFromSync } from "../utilities/requests";
 import { OperationRunConfig, OperationRunOutput } from "./types";
 
 /**
@@ -18,6 +18,7 @@ export const AdditionOperationRunner = async <V extends Value, T extends Target<
     syncs,
     logger,
     value,
+    agreed,
     config,
 }: OperationRunConfig<V, T, Addition<V, T>>): Promise<OperationRunOutput<V, T>> => {
     const requests = uniqEquals(args, (a1, a2) => a1.sync.target.equals(a2.sync.target)).filter(({ sync: addition }) =>
@@ -38,10 +39,10 @@ export const AdditionOperationRunner = async <V extends Value, T extends Target<
                 } else if (result.value === null) {
                     writes.push(sync);
                 } else if (deepEquals(result.value.value, value)) {
-                    markInStep(sync, result.value.timestamp);
+                    markInStep(sync, result.value.timestamp, result.value.value);
                 } else if (replacing !== undefined && deepEquals(result.value.value, replacing)) {
                     // Processed, so that a write that then fails still leaves nothing written there unseen
-                    sync.lastProcessedWriteTime = result.value.timestamp;
+                    markProcessed(sync, result.value.timestamp, replacing);
                     writes.push(sync);
                 } else {
                     conflicts.push({ sync, value: result.value });
@@ -50,7 +51,7 @@ export const AdditionOperationRunner = async <V extends Value, T extends Target<
         )
     );
     if (conflicts.length) {
-        const newValue = await config.resolveConflictingSyncsUpdate(value, syncs, conflicts);
+        const newValue = await config.resolveConflictingSyncsUpdate(value, syncs, conflicts, agreed);
 
         if (!deepEquals(newValue, value)) {
             update = { value: newValue, origin: "CONFLICT" };
@@ -59,7 +60,7 @@ export const AdditionOperationRunner = async <V extends Value, T extends Target<
 
         conflicts.forEach((conflict) => {
             if (!deepEquals(conflict.value.value, newValue)) writes.push(conflict.sync);
-            else markInStep(conflict.sync, conflict.value.timestamp);
+            else markInStep(conflict.sync, conflict.value.timestamp, conflict.value.value);
         });
     }
 

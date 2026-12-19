@@ -135,3 +135,26 @@ test("Handles failed network with remote sync", async () => {
     expect(output).toEqual({ syncs: [syncA, syncB], update: undefined, writes: [] });
     expect(syncB.status).toEqual({ type: "BEHIND", cause: "OFFLINE" });
 });
+
+test("Tells the conflict handler that a target being added has held nothing in common with the others", async () => {
+    const syncA = await getTestSync({ value: { val: "VALUE1" } });
+    const syncB = await getTestSync({ value: { val: "VALUE2" } });
+    const resolveConflictingSyncsUpdate = vi.fn(async () => ({ val: "VALUE1" }));
+
+    await AdditionOperationRunner(
+        getTestOperationConfig({
+            syncs: [syncA],
+            args: [{ sync: syncB }],
+            value: { val: "VALUE1" },
+            agreed: { val: "VALUE1" },
+            config: { resolveConflictingSyncsUpdate },
+        })
+    );
+
+    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith(
+        { val: "VALUE1" },
+        [syncA],
+        [{ sync: syncB, value: expect.objectContaining({ value: { val: "VALUE2" } }) }],
+        null
+    );
+});

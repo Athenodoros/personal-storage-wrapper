@@ -18,7 +18,6 @@ export const AdditionOperationRunner = async <V extends Value, T extends Target<
     syncs,
     logger,
     value,
-    agreed,
     config,
 }: OperationRunConfig<V, T, Addition<V, T>>): Promise<OperationRunOutput<V, T>> => {
     const requests = uniqEquals(args, (a1, a2) => a1.sync.target.equals(a2.sync.target)).filter(({ sync: addition }) =>
@@ -51,7 +50,8 @@ export const AdditionOperationRunner = async <V extends Value, T extends Target<
         )
     );
     if (conflicts.length) {
-        const newValue = await config.resolveConflictingSyncsUpdate(value, syncs, conflicts, agreed);
+        // A target being added has never held anything in common with the others
+        const newValue = await config.resolveConflictingSyncsUpdate(value, syncs, conflicts, null);
 
         if (!deepEquals(newValue, value)) {
             update = { value: newValue, origin: "CONFLICT" };

@@ -90,6 +90,6 @@ test("Keeps what a target held, where the other context has processed the same w
     );
 
     expect(getAgreement(output.syncs!.slice(0, 1), null)?.value).toBe("A");
-    const before = { value: "A", targets: [own.target, other.target] };
+    const before = getAgreement([own, other], null);
     expect(getAgreement(output.syncs!, before)).toBeNull();
 });

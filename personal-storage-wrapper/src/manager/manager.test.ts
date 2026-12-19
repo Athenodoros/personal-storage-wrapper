@@ -1356,6 +1356,58 @@ test("Tells the conflict handler what every target held once a target added has 
     manager.close();
 });
 
+test("Doesn't tell the conflict handler the targets still hold what they held before an edit both took", async () => {
+    const local = await getTestSync({ value: "A", timestamp: 1000 });
+    local.target.local = true;
+    const remote = await getTestSync({ value: "A", timestamp: 1000, delay: DELAY });
+
+    const resolveConflictingSyncsUpdate = vi.fn(async (value: string) => value);
+    const manager = await getTestManager([local, remote], { resolveConflictingSyncsUpdate });
+    await vi.advanceTimersByTimeAsync(DELAY);
+
+    // An edit reaches both targets, and is undone in the browser's while the upload is in flight. The upload of
+    // the undo then fails, so the targets hold different values, neither of them what they both held before.
+    manager.setValue("B");
+    await vi.advanceTimersByTimeAsync(DELAY * 1.5);
+    remote.target.fails = true;
+    manager.setValue("A");
+    await vi.advanceTimersByTimeAsync(DELAY * 2);
+    remote.target.fails = false;
+    expect([await value(local), await value(remote)]).toEqual(["A", "B"]);
+
+    // Another device, which read B, saves D
+    remote.target.value = { timestamp: new Date(Date.now() + 1000), buffer: await getBufferFromValue("D", false) };
+    await settle(manager.poll());
+
+    // Both held B since, so A isn't what they last held in common
+    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith("A", expect.anything(), expect.anything(), null);
+    manager.close();
+});
+
+test("Doesn't tell the conflict handler that a target removed and added again holds what the others held", async () => {
+    const local = await getTestSync({ value: "A", timestamp: 1000 });
+    local.target.local = true;
+    const remote = await getTestSync({ value: "A", timestamp: 1000 });
+
+    const resolveConflictingSyncsUpdate = vi.fn(async (value: string) => value);
+    const manager = await getTestManager([local, remote], { resolveConflictingSyncsUpdate });
+    await vi.advanceTimersByTimeAsync(DELAY);
+    await settle(manager.removeSync(remote));
+    await settle(manager.setValue("B"));
+
+    // Added again in place of what it held, but the upload is refused: another device wrote there meanwhile
+    const edit = { timestamp: new Date(Date.now() + 1000), buffer: await getBufferFromValue("C", false) };
+    vi.spyOn(remote.target, "write").mockImplementationOnce(() => {
+        remote.target.value = edit;
+        return Result.error("CONFLICT");
+    });
+    await settle(manager.addTarget(remote.target, { compressed: false, replacing: "A" }));
+    await vi.advanceTimersByTimeAsync(DELAY);
+
+    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith("B", expect.anything(), expect.anything(), null);
+    manager.close();
+});
+
 /**
  * Utilities
  */

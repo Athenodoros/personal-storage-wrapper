@@ -8,7 +8,7 @@ import { Result } from "../../targets/result";
 import { compress } from "../../utilities/buffers/compression";
 import { encodeToArrayBuffer } from "../../utilities/buffers/encoding";
 import { noop } from "../../utilities/data";
-import { Sync, toSync } from "../types";
+import { Sync, toSync, Value } from "../types";
 import {
     carryProcessedValue,
     Agreement,
@@ -212,36 +212,54 @@ describe("What every target last held in common", () => {
         markInStep(sync, new Date(time), value);
         return sync;
     };
-    const agreedAmong = (syncs: Sync[], previous: Agreement<string, Sync["target"]> | null = null) =>
+    const agreedAmong = (syncs: Sync[], previous: Agreement<Value, Sync["target"]> | null = null) =>
         getAgreement(syncs, previous)?.value ?? null;
-    const among = (value: string, syncs: Sync[]) => ({ value, targets: syncs.map(({ target }) => target) });
 
     test("is the one they all held as of their last processed writes", async () => {
         const syncs = [await processed("A", 1), await processed("A", 2)];
         expect(agreedAmong(syncs)).toBe("A");
-        expect(agreedAmong(syncs, among("EARLIER", syncs))).toBe("A");
-        expect(getAgreement(syncs, null)?.targets).toEqual(syncs.map(({ target }) => target));
+        expect(getAgreement(syncs, null)?.held.map(({ target }) => target)).toEqual(syncs.map(({ target }) => target));
+
+        const earlier = [await processed("EARLIER", 1), await processed("EARLIER", 2)];
+        const before = getAgreement(earlier, null);
+        expect(agreedAmong(syncs, before)).toBe("A");
     });
 
     test("stays what they held before, where one has since missed a write", async () => {
-        const syncs = [await processed("B", 3), await processed("A", 2)];
-        expect(agreedAmong(syncs, among("A", syncs))).toBe("A");
+        const [ahead, behind] = [await processed("A", 1), await processed("A", 2)];
+        const before = getAgreement([ahead, behind], null);
+
+        markInStep(ahead, new Date(3), "B");
+        expect(agreedAmong([ahead, behind], before)).toBe("A");
+        markInStep(ahead, new Date(4), "C");
+        expect(agreedAmong([ahead, behind], before)).toBe("A");
+    });
+
+    test("isn't what they held before, once every one has processed a write since", async () => {
+        // An edit both targets processed, then undone in one of them, between two checks
+        const [local, remote] = [await processed("A", 1), await processed("A", 2)];
+        const before = getAgreement([local, remote], null);
+
+        markInStep(local, new Date(3), "B");
+        markInStep(remote, new Date(4), "B");
+        markInStep(local, new Date(5), "A");
+        expect(agreedAmong([local, remote], before)).toBeNull();
     });
 
     test("isn't what the others held before a target was added, which it never held", async () => {
         const existing = await processed("A", 2);
+        const before = getAgreement([existing], null);
         const added = await processed("B", 3);
-        expect(agreedAmong([existing, added], among("A", [existing]))).toBeNull();
+        expect(agreedAmong([existing, added], before)).toBeNull();
     });
 
     test("is unknown where a target holds something this context hasn't seen", async () => {
-        const other = await processed("A", 2);
+        const [one, other] = [await processed("A", 1), await processed("A", 2)];
+        const before = getAgreement([one, other], null);
         other.lastProcessedWriteTime = new Date(4); // Another context's write, sent with its syncs
-        const one = await processed("A", 1);
-        expect(agreedAmong([one, other], among("A", [one, other]))).toBeNull();
-        const unread = await getTestSync();
-        expect(agreedAmong([one, unread], among("A", [one, unread]))).toBeNull();
-        expect(agreedAmong([], among("A", []))).toBeNull();
+        expect(agreedAmong([one, other], before)).toBeNull();
+        expect(agreedAmong([one, await getTestSync()], before)).toBeNull();
+        expect(agreedAmong([], before)).toBeNull();
     });
 
     test("is carried by a copy of a sync, without the copy's own writes changing the original", async () => {

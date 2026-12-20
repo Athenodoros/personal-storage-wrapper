@@ -1,4 +1,5 @@
 import { Target } from "../../targets";
+import { deepEquals } from "../../utilities/data";
 import { ErrorResult, getErrorDetail, Result } from "../../targets/result";
 import {
     BehindCause,
@@ -197,11 +198,86 @@ export const getValidationProblem = (value: unknown, validate?: (value: unknown)
 };
 
 /**
+ * What a target held as of its `lastProcessedWriteTime`, as far as this context saw: the value written there, or
+ * read from there when it was marked processed. Kept on the sync under a symbol, which a copy of the sync carries
+ * but serialising it and `deepEquals` leave out, so that another context's syncs never bring it. The values are
+ * ones the manager has held anyway, so this keeps little alive beyond them.
+ */
+const PROCESSED_VALUE = Symbol("processed value");
+type ProcessedRecord = { time: number; value: Value };
+type WithProcessedValue = { [PROCESSED_VALUE]?: ProcessedRecord };
+
+/**
+ * Records that the manager has written a target's value, or read it, as of the target's timestamp for it. Given
+ * the manager's own object for it wherever there is one, rather than a copy read from the target, so that the
+ * record keeps nothing alive that the manager doesn't hold or hasn't held already.
+ */
+export const markProcessed = <V extends Value, T extends Target<any, any>>(
+    sync: Sync<T>,
+    timestamp: Date,
+    value: V
+) => {
+    sync.lastProcessedWriteTime = timestamp;
+    (sync as WithProcessedValue)[PROCESSED_VALUE] = { time: timestamp.valueOf(), value };
+};
+
+/** What a target held as of its `lastProcessedWriteTime`, where this context knows it */
+const getProcessedRecord = <T extends Target<any, any>>(sync: Sync<T>): ProcessedRecord | undefined => {
+    const processed = (sync as WithProcessedValue)[PROCESSED_VALUE];
+    if (processed === undefined || processed.time !== sync.lastProcessedWriteTime?.valueOf()) return undefined;
+    return processed;
+};
+
+/** Brings what a target held over to another context's copy of its sync, if both have processed the same write */
+export const carryProcessedValue = <T extends Target<any, any>>(from: Sync<T>, to: Sync<T>) => {
+    if (to.lastProcessedWriteTime?.valueOf() === from.lastProcessedWriteTime?.valueOf())
+        (to as WithProcessedValue)[PROCESSED_VALUE] = (from as WithProcessedValue)[PROCESSED_VALUE];
+};
+
+/**
+ * A value every target held as of its last write this context processed, and each target's record of it. A record is
+ * replaced with each write processed there, so a target that still has the same one has held the value since.
+ */
+export interface Agreement<V extends Value, T extends Target<any, any>> {
+    value: V;
+    held: { target: T; record: object }[];
+}
+
+/**
+ * What every target last held in common, as far as this context knows. Where each holds what this context last
+ * processed there and they all hold the same, that. Where they differ because some have missed a write since, the
+ * agreement they had before, `previous`, as long as it was among every one of these targets - one added since has
+ * never held it - and one of them has held nothing else since. Otherwise every target may have processed a later
+ * value, all of them the same, between two of these checks: the operations run one at a time, but a local target is
+ * written as soon as the value changes. Null where this context hasn't processed some target's latest known write, or
+ * can't say what they last held in common.
+ */
+export const getAgreement = <V extends Value, T extends Target<any, any>>(
+    syncs: Sync<T>[],
+    previous: Agreement<V, T> | null
+): Agreement<V, T> | null => {
+    const records = syncs.map((sync) => getProcessedRecord(sync));
+    if (records.length === 0 || records.some((record) => record === undefined)) return null;
+
+    const [first, ...rest] = records as ProcessedRecord[];
+    if (rest.every(({ value }) => deepEquals(value, first.value)))
+        return {
+            value: first.value as V,
+            held: syncs.map(({ target }, index) => ({ target, record: records[index]! })),
+        };
+
+    const before = (target: T) => previous?.held.find((held) => held.target.equals(target));
+    const coversEvery = syncs.every(({ target }) => before(target) !== undefined);
+    const heldSince = syncs.some(({ target }, index) => before(target)?.record === records[index]);
+    return coversEvery && heldSince ? previous : null;
+};
+
+/**
  * Records that a target holds the manager's value, with the timestamp it has for it, as a write of it
  * would. Nothing has written to the target since, and nothing the manager saved is missing from it.
  */
-export const markInStep = <T extends Target<any, any>>(sync: Sync<T>, timestamp: Date) => {
-    sync.lastProcessedWriteTime = timestamp;
+export const markInStep = <V extends Value, T extends Target<any, any>>(sync: Sync<T>, timestamp: Date, value: V) => {
+    markProcessed(sync, timestamp, value);
     sync.status = { type: "IN_STEP" };
     sync.lastSeenValueTimestamp = timestamp;
 };
@@ -253,7 +329,7 @@ export const writeToAndUpdateSync = async <V extends Value, T extends Target<any
     );
 
     if (result.type === "value") {
-        markInStep(sync, result.value);
+        markInStep(sync, result.value, value);
         return "SAVED";
     }
 

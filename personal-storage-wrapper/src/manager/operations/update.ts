@@ -1,6 +1,7 @@
 import { Target } from "../../targets";
 import { last } from "../../utilities/data";
 import { Sync, Value } from "../types";
+import { carryProcessedValue } from "../utilities/requests";
 import { OperationRunConfig, OperationRunOutput } from "./types";
 
 /**
@@ -19,6 +20,7 @@ export const UpdateOperationRunner = async <V extends Value, T extends Target<an
     syncs: last(args)?.map((update) => {
         const own = syncs.find((sync) => sync.target.equals(update.target));
         if (own === undefined) return update;
+        carryProcessedValue(own, update);
 
         const { status } = own;
         if (status.type === "BEHIND" && update.status.type === "IN_STEP")

@@ -29,7 +29,10 @@ import { clearSyncDataFromLocalStorage } from "./utilities/defaults";
 import {
     getValidationProblem,
     hasMovedOn,
+    Agreement,
+    getAgreement,
     markInStep,
+    markProcessed,
     reportUnreadableValue,
     timestampFromSync,
     WriteOutcome,
@@ -54,6 +57,8 @@ export class PersonalStorageManager<V extends Value, T extends Target<any, any> 
 
     private operations: OperationState;
     private syncs: Sync<T>[];
+    /** What every target last held in common, as far as this context knows, for the conflict handler */
+    private agreement: Agreement<V, T> | null = null;
     private syncsSnapshot: readonly Sync<T>[] = [];
     private syncsListeners = new Set<SyncsListener<T>>();
     private channel: PSMBroadcastChannel<V, T>;
@@ -216,7 +221,7 @@ export class PersonalStorageManager<V extends Value, T extends Target<any, any> 
                 value.then((result) => {
                     // It can then be saved to while the others are read, since nothing in it is unseen
                     if (sync.target.local && result.value && deepEquals(result.value.value, start.value)) {
-                        sync.lastProcessedWriteTime = result.value.timestamp;
+                        markProcessed(sync, result.value.timestamp, start.value);
                         this.startedFrom.add(sync);
                     }
                     return { sync, result };
@@ -244,9 +249,12 @@ export class PersonalStorageManager<V extends Value, T extends Target<any, any> 
                 .map(({ sync }) => sync);
             if (emptySyncs.length) this.enqueueOperation("write", emptySyncs);
 
+            this.agreement = getAgreement(this.syncs, this.agreement);
             this.onSyncsUpdate(!deepEquals(originalSyncs, this.syncs));
             this.schedulePoll();
             this.operations.running = undefined;
+            // Only consulted while startup runs, and each holds a record of the value it started with
+            this.startedFrom.clear();
             this.resolveQueuedOperations();
         });
     }
@@ -416,7 +424,7 @@ export class PersonalStorageManager<V extends Value, T extends Target<any, any> 
 
         // Syncs sent by another context may have replaced it while it was written
         const current = this.syncs.find(({ target }) => target.equals(sync.target));
-        if (current && current !== sync) markInStep(current, sync.lastProcessedWriteTime!);
+        if (current && current !== sync) markInStep(current, sync.lastProcessedWriteTime!, value.value);
         return outcome;
     };
 
@@ -478,6 +486,7 @@ export class PersonalStorageManager<V extends Value, T extends Target<any, any> 
                 value: this.value.value,
                 getValue: this.getValue,
                 recents: this.channel.recents.values(),
+                agreed: this.agreement?.value ?? null,
                 config: this.config,
                 syncs: this.syncs,
             })) satisfies OperationRunOutput<V, T>;
@@ -504,6 +513,8 @@ export class PersonalStorageManager<V extends Value, T extends Target<any, any> 
                         if (outcome === "CONFLICT") conflicted = true;
                     })
                 );
+
+            this.agreement = getAgreement(this.syncs, this.agreement);
 
             // Callback if dirty syncs, compared with what was last reported since a local save may have changed them
             if (!deepEquals(this.syncsSnapshot, this.syncs)) this.onSyncsUpdate(!output.skipChannel);

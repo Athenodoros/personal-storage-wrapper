@@ -361,9 +361,12 @@ test("Asks about a change made elsewhere that arrives while the application make
     manager.setValue("EDITED");
     await settle(polling);
 
-    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith("EDITED", expect.anything(), [
-        { sync: expect.anything(), value: expect.objectContaining({ value: "REMOTE" }) },
-    ]);
+    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith(
+        "EDITED",
+        expect.anything(),
+        [{ sync: expect.anything(), value: expect.objectContaining({ value: "REMOTE" }) }],
+        "A"
+    );
     expect(manager.getValue()).toBe("EDITED");
     expect(await value(sync)).toBe("EDITED");
 });
@@ -401,9 +404,13 @@ test("Reconciles a sync that missed a write and has moved on before writing to i
 
     // A poll is run for it straight away, even with polling off, and the conflict handler decides
     await vi.advanceTimersByTimeAsync(DELAY);
-    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith("B", expect.anything(), [
-        { sync: syncB, value: expect.objectContaining({ value: "OTHER" }) },
-    ]);
+    // Both held "A" before one missed the write that took the other to "B"
+    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith(
+        "B",
+        expect.anything(),
+        [{ sync: syncB, value: expect.objectContaining({ value: "OTHER" }) }],
+        "A"
+    );
     expect(await value(syncB)).toEqual("B");
 });
 
@@ -511,7 +518,9 @@ test("Correctly recovers from desyncs by calling conflict handler", async () => 
         [
             { sync: syncA, value: { value: "A", timestamp: expect.any(Date) } },
             { sync: syncB, value: { value: "B", timestamp: expect.any(Date) } },
-        ]
+        ],
+        // What all three held before the two that missed a write were written to by something else
+        "A"
     );
     expect(manager.getValue()).toBe("D");
     expect(await value(syncA)).toEqual("D");
@@ -648,9 +657,12 @@ test("Doesn't write over another manager's save to the same target, without broa
     // Each step takes the target's delay. A's check and write land after 1 and 2; B's check after 1.2,
     // its refused write after 2.2, then its poll's check and read after 3.2 and 4.2.
     await vi.advanceTimersByTimeAsync(DELAY * 4.5);
-    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith("C", expect.anything(), [
-        { sync: expect.anything(), value: expect.objectContaining({ value: "B" }) },
-    ]);
+    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith(
+        "C",
+        expect.anything(),
+        [{ sync: expect.anything(), value: expect.objectContaining({ value: "B" }) }],
+        "A"
+    );
 
     // B's handler kept its own value, which it writes over A's knowingly
     await vi.advanceTimersByTimeAsync(DELAY);
@@ -1293,6 +1305,106 @@ test("Saves that a remote is behind while a write to it is queued, in case this 
 
     expect([held(local), held(remote)]).toEqual(["C", "B"]);
     expect(getSaved(saveSyncData).map(({ missedWrite }) => missedWrite)).toEqual([false, true]);
+    manager.close();
+});
+
+test("Doesn't tell the conflict handler that a target just added holds what the others held before it", async () => {
+    const local = await getTestSync({ value: "MINE", timestamp: 1000 });
+    local.target.local = true;
+    const remote = await getTestSync({ value: "THEIRS", timestamp: 1000 });
+
+    const resolveConflictingSyncsUpdate = vi.fn(async (value: string) => value);
+    const manager = await getTestManager([local], { resolveConflictingSyncsUpdate });
+    await vi.advanceTimersByTimeAsync(DELAY);
+
+    // Another device writes to the remote between the addition's read and its write, which is refused
+    const edit = { timestamp: new Date(5000), buffer: await getBufferFromValue("THEIRS+EDIT", false) };
+    vi.spyOn(remote.target, "write").mockImplementationOnce(() => {
+        remote.target.value = edit;
+        return Result.error("CONFLICT");
+    });
+    await settle(manager.addTarget(remote.target, { compressed: false, replacing: "THEIRS" }));
+    await vi.advanceTimersByTimeAsync(DELAY);
+
+    // The remote has never held "MINE"
+    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith("MINE", expect.anything(), expect.anything(), null);
+    manager.close();
+});
+
+test("Tells the conflict handler what every target held once a target added has been written", async () => {
+    const local = await getTestSync({ value: "MINE", timestamp: 1000 });
+    local.target.local = true;
+    const remote = await getTestSync({ value: "THEIRS", timestamp: 1000 });
+
+    const resolveConflictingSyncsUpdate = vi.fn(async (value: string) => value);
+    const manager = await getTestManager([local], { resolveConflictingSyncsUpdate });
+    await vi.advanceTimersByTimeAsync(DELAY);
+    await settle(manager.addTarget(remote.target, { compressed: false, replacing: "THEIRS" }));
+    await vi.advanceTimersByTimeAsync(DELAY);
+    expect(await value(remote)).toBe("MINE");
+
+    remote.target.value = { timestamp: new Date(Date.now() + 1000), buffer: await getBufferFromValue("EDIT", false) };
+    await settle(manager.setValue("MINE+EDIT"));
+    await vi.advanceTimersByTimeAsync(DELAY);
+
+    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith(
+        "MINE+EDIT",
+        expect.anything(),
+        expect.anything(),
+        "MINE"
+    );
+    manager.close();
+});
+
+test("Doesn't tell the conflict handler the targets still hold what they held before an edit both took", async () => {
+    const local = await getTestSync({ value: "A", timestamp: 1000 });
+    local.target.local = true;
+    const remote = await getTestSync({ value: "A", timestamp: 1000, delay: DELAY });
+
+    const resolveConflictingSyncsUpdate = vi.fn(async (value: string) => value);
+    const manager = await getTestManager([local, remote], { resolveConflictingSyncsUpdate });
+    await vi.advanceTimersByTimeAsync(DELAY);
+
+    // An edit reaches both targets, and is undone in the browser's while the upload is in flight. The upload of
+    // the undo then fails, so the targets hold different values, neither of them what they both held before.
+    manager.setValue("B");
+    await vi.advanceTimersByTimeAsync(DELAY * 1.5);
+    remote.target.fails = true;
+    manager.setValue("A");
+    await vi.advanceTimersByTimeAsync(DELAY * 2);
+    remote.target.fails = false;
+    expect([await value(local), await value(remote)]).toEqual(["A", "B"]);
+
+    // Another device, which read B, saves D
+    remote.target.value = { timestamp: new Date(Date.now() + 1000), buffer: await getBufferFromValue("D", false) };
+    await settle(manager.poll());
+
+    // Both held B since, so A isn't what they last held in common
+    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith("A", expect.anything(), expect.anything(), null);
+    manager.close();
+});
+
+test("Doesn't tell the conflict handler that a target removed and added again holds what the others held", async () => {
+    const local = await getTestSync({ value: "A", timestamp: 1000 });
+    local.target.local = true;
+    const remote = await getTestSync({ value: "A", timestamp: 1000 });
+
+    const resolveConflictingSyncsUpdate = vi.fn(async (value: string) => value);
+    const manager = await getTestManager([local, remote], { resolveConflictingSyncsUpdate });
+    await vi.advanceTimersByTimeAsync(DELAY);
+    await settle(manager.removeSync(remote));
+    await settle(manager.setValue("B"));
+
+    // Added again in place of what it held, but the upload is refused: another device wrote there meanwhile
+    const edit = { timestamp: new Date(Date.now() + 1000), buffer: await getBufferFromValue("C", false) };
+    vi.spyOn(remote.target, "write").mockImplementationOnce(() => {
+        remote.target.value = edit;
+        return Result.error("CONFLICT");
+    });
+    await settle(manager.addTarget(remote.target, { compressed: false, replacing: "A" }));
+    await vi.advanceTimersByTimeAsync(DELAY);
+
+    expect(resolveConflictingSyncsUpdate).toHaveBeenCalledWith("B", expect.anything(), expect.anything(), null);
     manager.close();
 });
 

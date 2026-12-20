@@ -38,9 +38,10 @@ export const AdditionOperationRunner = async <V extends Value, T extends Target<
                 } else if (result.value === null) {
                     writes.push(sync);
                 } else if (deepEquals(result.value.value, value)) {
-                    markInStep(sync, result.value.timestamp);
+                    markInStep(sync, result.value.timestamp, value);
                 } else if (replacing !== undefined && deepEquals(result.value.value, replacing)) {
-                    // Processed, so that a write that then fails still leaves nothing written there unseen
+                    // Processed, so that a write that then fails still leaves nothing written there unseen. No record
+                    // of what it holds: it has never held anything in common with the other targets.
                     sync.lastProcessedWriteTime = result.value.timestamp;
                     writes.push(sync);
                 } else {
@@ -50,16 +51,18 @@ export const AdditionOperationRunner = async <V extends Value, T extends Target<
         )
     );
     if (conflicts.length) {
-        const newValue = await config.resolveConflictingSyncsUpdate(value, syncs, conflicts);
+        // A target being added has never held anything in common with the others
+        const newValue = await config.resolveConflictingSyncsUpdate(value, syncs, conflicts, null);
 
         if (!deepEquals(newValue, value)) {
             update = { value: newValue, origin: "CONFLICT" };
             writes.push(...syncs);
         }
 
+        const kept = update?.value ?? value;
         conflicts.forEach((conflict) => {
             if (!deepEquals(conflict.value.value, newValue)) writes.push(conflict.sync);
-            else markInStep(conflict.sync, conflict.value.timestamp);
+            else markInStep(conflict.sync, conflict.value.timestamp, kept);
         });
     }
 

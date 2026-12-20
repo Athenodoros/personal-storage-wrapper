@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { Value } from "../types";
-import { writeToAndUpdateSync } from "../utilities/requests";
+import { getAgreement, writeToAndUpdateSync } from "../utilities/requests";
 import { getBufferFromValue } from "../utilities/serialisation";
 import { getTestSync } from "../utilities/test";
 import { resolveInitialSyncValues, writeInitialSyncValues } from "./resolver";
@@ -95,4 +95,17 @@ test("Calls conflict handler if there is a conflict and writes back to available
 const getQuickStoreWithValue = async <V extends Value>(value: V) => ({
     sync: await getTestSync({ value }),
     result: { type: "value" as const, value: { timestamp: new Date(), value } },
+});
+
+test("Records the manager's own object, not the copy it read, for a target that holds the same on startup", async () => {
+    const value = { val: "VALUE" };
+    const sync = await getTestSync({ value: { val: "VALUE" } });
+
+    await writeInitialSyncValues(
+        value,
+        [{ sync, result: { type: "value", value: { value: { val: "VALUE" }, timestamp: new Date() } } }],
+        async () => undefined
+    );
+
+    expect(getAgreement([sync], null)?.value).toBe(value);
 });

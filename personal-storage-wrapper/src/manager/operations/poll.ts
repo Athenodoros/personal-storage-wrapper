@@ -45,8 +45,10 @@ export const PollOperationRunner = async <V extends Value, T extends Target<any,
                 return;
             }
 
+            // One that has moved on but can't be read holds something unseen, so it isn't written over
             const result = await readFromSync<V, T>(logger, sync, config);
             if (result.type === "value") movedOn.push({ sync, value: result.value });
+            else failures.push(sync);
         })
     );
 
@@ -87,6 +89,14 @@ export const PollOperationRunner = async <V extends Value, T extends Target<any,
             else markInStep(sync, conflict.value.timestamp);
         });
     }
+
+    // One that couldn't be checked or read has missed the value taken on, whatever it holds: left as only
+    // unreachable, it would be taken as in step with that value once reached, and its own change taken without asking.
+    // One already behind, or unreadable, says so already, and why.
+    if (update !== undefined)
+        failures.forEach((sync) => {
+            if (sync.status.type === "UNREACHABLE") markBehind(sync, sync.status.cause);
+        });
 
     return { writes, update };
 };

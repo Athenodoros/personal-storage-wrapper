@@ -170,3 +170,105 @@ test("Asks, rather than taking a remote value over one changed while it was read
     expect(output).toEqual({ update: undefined, writes: [sync] });
     expect(sync.status).toEqual({ type: "BEHIND", cause: "MOVED_ON" });
 });
+
+/**
+ * A target that has moved on, but whose download then fails, holds something the manager hasn't seen. It is
+ * read again on the next poll rather than written over when another target's change is taken or settled.
+ */
+test("Doesn't write over a target that has moved on but couldn't be read, when taking another's change", async () => {
+    const syncA = await getTestSync({ value: "VALUE1" });
+    syncA.target.write(encodeToArrayBuffer(JSON.stringify("CHANGE-IN-A")));
+    const syncB = await getTestSync({ value: "VALUE1" });
+    syncB.target.write(encodeToArrayBuffer(JSON.stringify("CHANGE-IN-B")));
+    vi.spyOn(syncB.target, "read").mockReturnValueOnce(Result.error("OFFLINE"));
+
+    const output = await PollOperationRunner(
+        getTestOperationConfig({ args: [null], value: "VALUE1", syncs: [syncA, syncB] })
+    );
+
+    expect(output).toEqual({ update: { value: "CHANGE-IN-A", origin: "REMOTE" }, writes: [] });
+});
+
+test("Doesn't write over a target that has moved on but couldn't be read, when settling a conflict", async () => {
+    const syncA = await getTestSync({ value: "VALUE1" });
+    syncA.target.write(encodeToArrayBuffer(JSON.stringify("CHANGE-IN-A")));
+    const syncB = await getTestSync({ value: "VALUE1" });
+    syncB.target.write(encodeToArrayBuffer(JSON.stringify("CHANGE-IN-B")));
+    vi.spyOn(syncB.target, "read").mockReturnValueOnce(Result.error("UNKNOWN"));
+    const syncC = await getTestSync({ value: "VALUE1" });
+
+    const output = await PollOperationRunner(
+        getTestOperationConfig({
+            args: [null],
+            value: "VALUE2",
+            syncs: [syncA, syncB, syncC],
+            config: { resolveConflictingSyncsUpdate: async (value: string) => value },
+        })
+    );
+
+    expect(output.writes).toEqual([syncA, syncC]);
+});
+
+/**
+ * Taking another target's change leaves one that couldn't be checked or read behind, so that the next poll, which
+ * reads it, asks about its own change rather than taking it over the one taken first
+ */
+for (const failing of ["timestamp", "read"] as const) {
+    test(`Asks on the next poll about a change in a target whose ${failing} failed while another's was taken`, async () => {
+        const syncA = await getTestSync({ value: "VALUE1" });
+        syncA.target.write(encodeToArrayBuffer(JSON.stringify("CHANGE-IN-A")));
+        const syncB = await getTestSync({ value: "VALUE1" });
+        syncB.target.write(encodeToArrayBuffer(JSON.stringify("CHANGE-IN-B")));
+        vi.spyOn(syncB.target, failing as "read").mockReturnValueOnce(Result.error("OFFLINE"));
+        const resolveConflictingSyncsUpdate = vi.fn(async (value: string) => value);
+        const config = { resolveConflictingSyncsUpdate };
+
+        const first = await PollOperationRunner(
+            getTestOperationConfig({ args: [null], value: "VALUE1", syncs: [syncA, syncB], config })
+        );
+        expect(first).toEqual({ update: { value: "CHANGE-IN-A", origin: "REMOTE" }, writes: [] });
+        expect(syncB.status).toEqual({ type: "BEHIND", cause: "OFFLINE" });
+
+        const second = await PollOperationRunner(
+            getTestOperationConfig({ args: [null], value: "CHANGE-IN-A", syncs: [syncA, syncB], config })
+        );
+        expect(resolveConflictingSyncsUpdate).toHaveBeenCalledOnce();
+        expect(second.update).toBeUndefined();
+    });
+}
+
+test("Writes on the next poll to a target that couldn't be checked while another's change was taken", async () => {
+    const syncA = await getTestSync({ value: "VALUE1" });
+    const syncB = await getTestSync({ value: "VALUE1" });
+    await PollOperationRunner(getTestOperationConfig({ args: [null], value: "VALUE1", syncs: [syncA, syncB] }));
+    syncA.target.write(encodeToArrayBuffer(JSON.stringify("CHANGE-IN-A")));
+    vi.spyOn(syncB.target, "timestamp").mockReturnValueOnce(Result.error("OFFLINE"));
+
+    await PollOperationRunner(getTestOperationConfig({ args: [null], value: "VALUE1", syncs: [syncA, syncB] }));
+    const second = await PollOperationRunner(
+        getTestOperationConfig({ args: [null], value: "CHANGE-IN-A", syncs: [syncA, syncB] })
+    );
+
+    expect(second).toEqual({ update: undefined, writes: [syncB] });
+});
+
+test("Keeps why a target that couldn't be checked was already behind, when another's change is taken", async () => {
+    const syncA = await getTestSync({ value: "VALUE1" });
+    const syncB = await getTestSync({ value: "VALUE1" });
+    await PollOperationRunner(getTestOperationConfig({ args: [null], value: "VALUE1", syncs: [syncA, syncB] }));
+    syncA.target.write(encodeToArrayBuffer(JSON.stringify("CHANGE-IN-A")));
+    syncB.status = { type: "BEHIND", cause: "OFFLINE" };
+    vi.spyOn(syncB.target, "timestamp").mockReturnValueOnce(Result.error("OFFLINE"));
+
+    const output = await PollOperationRunner(
+        getTestOperationConfig({
+            args: [null],
+            value: "VALUE1",
+            syncs: [syncA, syncB],
+            config: { resolveConflictingSyncsUpdate: async () => "CHANGE-IN-A" },
+        })
+    );
+
+    expect(output.update?.value).toBe("CHANGE-IN-A");
+    expect(syncB.status).toEqual({ type: "BEHIND", cause: "OFFLINE" });
+});
